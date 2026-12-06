@@ -3,6 +3,10 @@
 //! Roda 1 frame por update da UI e exibe o framebuffer da PPU numa textura
 //! 240×160 escalada.
 
+// No Windows, o build release abre só a janela do emulador (sem terminal
+// junto). O debug mantém o console pra ver logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
