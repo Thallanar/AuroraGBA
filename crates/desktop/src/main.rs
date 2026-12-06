@@ -566,6 +566,9 @@ struct AuroraApp {
     pacer: pacing::Pacer,
     /// Trace de pacing (`AURORAGBA_PACING_TRACE`). `None` = desligado.
     pacing_trace: Option<pacing::PacingTrace>,
+    /// Upscale e tamanho do último envio da textura. Numa atualização sem frame
+    /// novo (em 144 Hz, ~58% delas) a textura já está certa e o envio é pulado.
+    last_upload: Option<(Upscale, usize, usize)>,
 }
 
 /// O que ocupa o centro da janela.
@@ -862,6 +865,7 @@ impl AuroraApp {
             link_advertiser: None,
             pacer: pacing::Pacer::new(),
             pacing_trace: pacing::PacingTrace::from_env(),
+            last_upload: None,
         };
 
         app.apply_audio_gain();
@@ -1954,7 +1958,16 @@ impl AuroraApp {
     }
 
     /// A tela do jogo, em escala inteira, centralizada na área livre.
-    fn game_view(&mut self, ui: &mut egui::Ui, gl: Option<&Arc<eframe::glow::Context>>) {
+    /// Desenha a tela do jogo. `fresh_frame = false` quando o ritmo não rodou
+    /// frame novo: a textura já está certa e o upscale + envio são pulados.
+    /// Devolve o tempo gasto no envio (s), pro trace de pacing.
+    fn game_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        gl: Option<&Arc<eframe::glow::Context>>,
+        fresh_frame: bool,
+    ) -> f64 {
+        let mut upload_cost = 0.0;
         let area = ui.max_rect();
         // A maior escala inteira que cabe na área livre: é o "Ajustar" (escala
         // 0) e também o teto da escala fixa, pra a tela nunca passar da área
@@ -1974,23 +1987,33 @@ impl AuroraApp {
         let min = ((area.center() - size / 2.0) * ppp).round() / ppp;
         let rect = egui::Rect::from_min_size(min, size);
         if self.rom_path.is_none() {
-            return;
+            return 0.0;
         }
         match (&self.shader, gl) {
             (Some(renderer), Some(gl)) => {
-                // Filtro de upscale (HQx) antes do shader: amplia o framebuffer
-                // na CPU; sem filtro, `scale` só copia.
-                let (iw, ih) = self.scaler.scale(
-                    self.upscale,
-                    &self.gba.bus.ppu.framebuffer[..],
-                    SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
-                    &mut self.scaled,
-                );
-                renderer
-                    .lock()
-                    .unwrap()
-                    .upload(gl, iw as i32, ih as i32, &self.scaled);
+                let t_upload = Instant::now();
+                let (iw, ih) = match self.last_upload {
+                    // Sem frame novo e mesmo upscale: a textura já está certa.
+                    Some((u, iw, ih)) if !fresh_frame && u == self.upscale => (iw, ih),
+                    _ => {
+                        // Filtro de upscale (HQx) antes do shader: amplia o
+                        // framebuffer na CPU; sem filtro, `scale` só copia.
+                        let (iw, ih) = self.scaler.scale(
+                            self.upscale,
+                            &self.gba.bus.ppu.framebuffer[..],
+                            SCREEN_WIDTH,
+                            SCREEN_HEIGHT,
+                            &mut self.scaled,
+                        );
+                        renderer
+                            .lock()
+                            .unwrap()
+                            .upload(gl, iw as i32, ih as i32, &self.scaled);
+                        self.last_upload = Some((self.upscale, iw, ih));
+                        (iw, ih)
+                    }
+                };
+                upload_cost = t_upload.elapsed().as_secs_f64();
                 let cb = shader::callback(
                     rect,
                     renderer.clone(),
@@ -2025,6 +2048,7 @@ impl AuroraApp {
             p.galley(pill.center() - galley.size() / 2.0, galley, theme::TEXT);
         }
         self.shiny_banner(ui, area);
+        upload_cost
     }
 
     /// Biblioteca em tela cheia: a tela inicial sem ROM (e o botão Biblioteca).
@@ -2526,6 +2550,12 @@ impl AuroraApp {
 
 impl eframe::App for AuroraApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Custo das partes desta atualização, pro trace de pacing.
+        let t_update = Instant::now();
+        let mut cost = pacing::UpdateCost::default();
+        // `false` só quando o ritmo normal não rodou frame nenhum: aí o
+        // framebuffer é o mesmo da textura e o envio pode ser pulado.
+        let mut fresh_frame = true;
         // Contexto GL do backend glow (pra subir o framebuffer e desenhar com
         // shader). `None` em backends sem glow — aí caímos na textura egui.
         let gl = frame.gl().cloned();
@@ -2609,10 +2639,14 @@ impl eframe::App for AuroraApp {
                 } else if (fast_forward && !self.space_toggle) || self.ff_toggle {
                     self.run_fast();
                 } else {
+                    let t_emu = Instant::now();
                     let ran = self.run_paced();
+                    cost.emu = t_emu.elapsed().as_secs_f64();
+                    fresh_frame = ran > 0;
                     if let Some(trace) = &mut self.pacing_trace {
                         let audio_ms = self.audio.as_ref().map(|a| a.queued_ms());
-                        trace.record(Instant::now(), ran, &self.pacer, audio_ms);
+                        let prev_cpu = frame.info().cpu_usage.map(f64::from);
+                        trace.record(t_emu, ran, &self.pacer, audio_ms, prev_cpu);
                     }
                 }
             }
@@ -2692,8 +2726,15 @@ impl eframe::App for AuroraApp {
             View::Game => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(theme::GAME_BG))
-                    .show(ctx, |ui| self.game_view(ui, gl.as_ref()));
+                    .show(ctx, |ui| {
+                        cost.upload = self.game_view(ui, gl.as_ref(), fresh_frame);
+                    });
             }
+        }
+
+        if let Some(trace) = &mut self.pacing_trace {
+            cost.update = t_update.elapsed().as_secs_f64();
+            trace.end_update(cost);
         }
     }
 

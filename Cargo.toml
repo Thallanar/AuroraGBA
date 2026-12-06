@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.76.4"
+version = "0.76.5"
 edition = "2021"
 authors = ["thallanar <thallanargomes@gmail.com>"]
 license = "GPL-3.0-or-later"
