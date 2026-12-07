@@ -22,7 +22,7 @@ pub mod gfx;
 pub mod help;
 pub mod lang;
 
-use games::{Approach, GameProfile, HuntMethod, TargetDef};
+use games::{Approach, GameProfile, HuntMethod, SavedPartyCount, TargetDef};
 
 /// Força (em malha fechada) a seleção do inicial pro Poké Ball do alvo.
 ///
@@ -61,6 +61,23 @@ pub fn read_coins(gba: &mut Gba, profile: &GameProfile) -> Option<u16> {
     let raw = gba.bus.read_u16(block1 + store.coins_offset);
     let key = gba.bus.read_u16(block2 + store.key_offset);
     Some(raw ^ key)
+}
+
+/// Tamanho do time gravado no save (`SaveBlock1.playerPartyCount`), ou `None`
+/// se o jogo não tem o endereço mapeado ou o valor não faz sentido.
+fn read_saved_party_count(gba: &mut Gba, profile: &GameProfile) -> Option<u8> {
+    let addr = match profile.saved_party_count? {
+        SavedPartyCount::Fixed(addr) => addr,
+        SavedPartyCount::Ptr(ptr, offset) => {
+            let block1 = gba.bus.read_u32(ptr);
+            if !(0x0200_0000..0x0204_0000).contains(&block1) {
+                return None;
+            }
+            block1 + offset
+        }
+    };
+    let count = gba.bus.read_u8(addr);
+    (count as u32 <= PARTY_SIZE).then_some(count)
 }
 
 fn force_starter_cursor(gba: &mut Gba, profile: &GameProfile, target: &TargetDef) {
@@ -666,12 +683,20 @@ impl Hunter {
         if !target.method.is_gift() || self.gift_baseline.is_some() {
             return None;
         }
-        let occ = party_occupancy(gba, profile.player_party);
+        let mut occ = party_occupancy(gba, profile.player_party);
         if !occ[0] {
             return None; // time ainda não carregou (título/menu de arquivo)
         }
         if occ.iter().all(|&v| v) {
             return Some(CheckResult::PartyFull);
+        }
+        // O time em RAM pode já trazer o próprio presente: no inicial do FR/LG o
+        // save tem o time vazio, então o 1º Pokémon a aparecer É o presente — e
+        // fotografá-lo como "já estava aí" fazia a caça nunca o achar e o A-mash
+        // seguir até a tela de apelido. O tamanho do time gravado no save diz o
+        // que o jogador de fato já tinha.
+        if let Some(saved) = read_saved_party_count(gba, profile) {
+            occ = std::array::from_fn(|i| i < saved as usize);
         }
         // Prêmio do cassino: com o save carregado, as moedas já dá pra ler.
         if let HuntMethod::GameCornerPrize { price, .. } = target.method {
@@ -1017,6 +1042,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: Some(0x0203_1DD8),
+            saved_party_count: None,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1062,6 +1088,7 @@ mod tests {
             }),
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1123,6 +1150,7 @@ mod tests {
                 key_offset: 0xAF8,
             }),
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1178,6 +1206,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1323,6 +1352,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1417,6 +1447,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1461,6 +1492,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1543,6 +1575,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1578,6 +1611,53 @@ mod tests {
         );
     }
 
+    /// Inicial do FR/LG: o save tem o time VAZIO, então o 1º Pokémon a aparecer
+    /// no `gPlayerParty` já é o presente. O baseline vem do tamanho do time no
+    /// save (0), não da RAM — senão o inicial contava como "já estava aí", a
+    /// caça nunca o achava e o A-mash ia parar na tela de apelido.
+    #[test]
+    fn static_gift_with_empty_saved_party_finds_the_starter() {
+        let mut gba = Gba::new();
+        let block1 = 0x0201_0000;
+        let profile = GameProfile {
+            code: "TEST",
+            name: "test",
+            player_party: 0x0200_0000,
+            enemy_party: 0x0200_1000,
+            rng_addr: None,
+            starter_menu: None,
+            battle_flag: None,
+            action_cursor: None,
+            prize_menu: None,
+            coins: None,
+            quest_log: None,
+            saved_party_count: Some(SavedPartyCount::Ptr(0x0300_0100, 0x34)),
+            targets: &[],
+        };
+        let target = TargetDef {
+            name: "Bulbasaur (inicial)",
+            species: 1,
+            slot: Slot::Player,
+            method: HuntMethod::StaticGift,
+            cursor: StarterCursor::Center,
+        };
+        gba.bus.write_u32(0x0300_0100, block1);
+        gba.bus.write_u8(block1 + 0x34, 0);
+        let mut hunter = Hunter::new();
+        // Time vazio na RAM: espera.
+        assert_eq!(hunter.observe_gift_party(&mut gba, &profile, &target), None);
+        assert!(hunter.ready_base(&mut gba, &profile, &target).is_none());
+
+        // O inicial chega no slot 0.
+        write_synthetic_mon(&mut gba, profile.player_party, 0xAAAA_0001, 0x2222_1111, 1);
+        assert_eq!(hunter.observe_gift_party(&mut gba, &profile, &target), None);
+        assert_eq!(hunter.gift_baseline, Some([false; 6]));
+        assert_eq!(
+            hunter.ready_base(&mut gba, &profile, &target),
+            Some(profile.player_party)
+        );
+    }
+
     /// O [`HuntMethod::StaticGift`] só fica "pronto" quando o presente aparece num
     /// slot do time; `ready_base` resolve esse slot e `check` lê o PID de lá usando
     /// o TID/SID do líder (slot 0).
@@ -1596,6 +1676,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1803,6 +1884,7 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
+            saved_party_count: None,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
