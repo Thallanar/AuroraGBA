@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-11-24_
+> _Última atualização: 2026-12-07_
 
 ## Abertos
 
@@ -16,6 +16,13 @@ _(nenhum)_
 _(vazio)_
 
 ## Resolvidos
+
+- **Inicial do FR/LG ia pra tela de apelido** (StaticGift) — #95. A correção do
+  Beldum (#77) fotografava o time quando ele aparecia na RAM; no inicial o save
+  tem o time vazio, então o 1º Pokémon a aparecer era o próprio inicial,
+  marcado como "já estava aí". A caça nunca o achava e o A-mash seguia até o
+  apelido. Agora os slots ocupados vêm do tamanho do time gravado no save
+  (`SaveBlock1.playerPartyCount`), conferido nos saves reais de E/R/FR/LG.
 
 - **Desktop preso em 48 Hz num monitor de 144 Hz** (pacing) — #79. Anotado
   como "~130 de 144", mas o trace mostrou o app preso em 1 atualização a cada
