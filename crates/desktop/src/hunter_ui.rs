@@ -18,8 +18,13 @@ use crate::icons::{self, Icon};
 use crate::widgets::{self, ButtonKind};
 use crate::{theme, AuroraApp};
 
-/// Velocidades da caça (frames de emulação por atualização de tela).
-pub const HUNT_SPEEDS: [u32; 5] = [1, 4, 16, 64, 2000];
+/// Velocidades da caça, em múltiplos do tempo real do GBA. A última
+/// ([`HUNT_MAX`]) é "Máxima": sem ritmo, o que couber no orçamento de cada
+/// atualização de tela.
+pub const HUNT_SPEEDS: [u32; 5] = [1, 4, 16, 64, HUNT_MAX];
+
+/// Marcador da velocidade "Máxima" em [`HUNT_SPEEDS`].
+pub const HUNT_MAX: u32 = u32::MAX;
 
 const WARN: Color32 = Color32::from_rgb(0xF0, 0xB0, 0x60);
 

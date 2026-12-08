@@ -1187,6 +1187,7 @@ impl AuroraApp {
             self.hunting = true;
             self.running = false;
             self.hunt_started = Some(Instant::now());
+            self.pacer.reset();
             log::info!("Caça iniciada.");
         }
     }
@@ -1339,13 +1340,21 @@ impl AuroraApp {
             return;
         };
         let target = &profile.targets[index];
-        // `hunt_speed` frames por update (1 = tempo real, assistível). Timeout de
-        // 1 min de tempo emulado por tentativa antes de resetar por segurança.
-        // Roda em lotes pequenos e para ao gastar o orçamento de tempo da
-        // atualização de tela: nas velocidades altas, rodar tudo de uma vez
-        // congelava a janela (segundos por quadro) e parecia um crash.
+        // `hunt_speed` = múltiplo do tempo real (1 = assistível): o pacer diz
+        // quantos frames o ritmo normal rodaria nesta atualização e a caça roda
+        // N× isso. Sem o pacer, 1 frame por atualização virava ~144 fps num
+        // monitor de 144 Hz e a "Máxima" (limitada pela CPU) quase não se
+        // distinguia do 1×. Timeout de 1 min de tempo emulado por tentativa
+        // antes de resetar por segurança. Roda em lotes pequenos e para ao
+        // gastar o orçamento de tempo da atualização de tela: nas velocidades
+        // altas, rodar tudo de uma vez congelava a janela e parecia um crash.
         let start = Instant::now();
-        let mut left = self.hunt_speed.max(1);
+        let mut left = if self.hunt_speed == hunter_ui::HUNT_MAX {
+            self.pacer.reset();
+            FAST_FORWARD_MAX_FRAMES
+        } else {
+            self.pacer.tick(start) * self.hunt_speed.max(1)
+        };
         let mut result = CheckResult::NotReady;
         while left > 0 {
             let chunk = left.min(4);
@@ -2616,7 +2625,6 @@ impl eframe::App for AuroraApp {
             // Modo caça: o Hunter dirige a emulação (amassa A/Start, reseta entre
             // tentativas). Roda um lote de frames por update pra não travar a UI.
             self.hunt_step();
-            self.pacer.reset();
             if self.shader.is_none() {
                 self.refresh_texture();
             }
