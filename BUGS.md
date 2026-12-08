@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-11-24_
+> _Última atualização: 2026-12-08_
 
 ## Abertos
 
@@ -16,6 +16,12 @@ _(nenhum)_
 _(vazio)_
 
 ## Resolvidos
+
+- **Velocidade da caça não acelerava** (desktop, Shiny Hunter) — #96. A caça
+  rodava N frames por atualização de tela; com a janela a 144 Hz (#94) o "1×"
+  já dava ~144 fps e a Máxima (limitada pela CPU, ~170 fps) quase não se
+  distinguia dele. Agora as velocidades seguem o pacer: 1× = 60 fps, N× = N
+  vezes isso, Máxima = o orçamento da atualização.
 
 - **Desktop preso em 48 Hz num monitor de 144 Hz** (pacing) — #79. Anotado
   como "~130 de 144", mas o trace mostrou o app preso em 1 atualização a cada
