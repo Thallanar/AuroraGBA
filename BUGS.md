@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-12-07_
+> _Última atualização: 2026-12-08_
 
 ## Abertos
 
@@ -17,6 +17,11 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Velocidade da caça não acelerava** (desktop, Shiny Hunter) — #96. A caça
+  rodava N frames por atualização de tela; com a janela a 144 Hz (#94) o "1×"
+  já dava ~144 fps e a Máxima (limitada pela CPU, ~170 fps) quase não se
+  distinguia dele. Agora as velocidades seguem o pacer: 1× = 60 fps, N× = N
+  vezes isso, Máxima = o orçamento da atualização.
 - **Inicial do FR/LG ia pra tela de apelido** (StaticGift) — #95. A correção do
   Beldum (#77) fotografava o time quando ele aparecia na RAM; no inicial o save
   tem o time vazio, então o 1º Pokémon a aparecer era o próprio inicial,
