@@ -103,6 +103,16 @@ pub struct CoinStore {
     pub key_offset: u32,
 }
 
+/// Endereço do `playerPartyCount` dentro do SaveBlock1 (ver
+/// [`GameProfile::saved_party_count`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedPartyCount {
+    /// SaveBlock1 em endereço fixo (Ruby/Sapphire).
+    Fixed(u32),
+    /// SaveBlock1 atrás de um ponteiro (Emerald, FR/LG): `(ponteiro, offset)`.
+    Ptr(u32, u32),
+}
+
 /// Para onde o Hunter deve dar o passo de aproximação no
 /// [`HuntMethod::SoftResetApproach`] — a direção em que o lendário está,
 /// relativa ao tile onde o jogo foi salvo.
@@ -255,6 +265,13 @@ pub struct GameProfile {
     /// — sem isso cada tentativa perde uns 200 frames. `None` = sem retrospectiva
     /// (R/S/E) ou não mapeado.
     pub quest_log: Option<u32>,
+    /// Onde ler o tamanho do time **gravado no save** (`SaveBlock1.playerPartyCount`).
+    /// Os presentes por script só vão pro `gPlayerParty`, não pro save block,
+    /// então esse número diz quantos Pokémon o jogador já tinha — inclusive
+    /// zero, no inicial do FR/LG, em que o próprio presente é o 1º Pokémon a
+    /// aparecer no time. `None` = não mapeado (a caça supõe que o time do save
+    /// não está vazio).
+    pub saved_party_count: Option<SavedPartyCount>,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -299,6 +316,8 @@ const EMERALD: GameProfile = GameProfile {
     prize_menu: None,
     coins: None,
     quest_log: None,
+    // pokeemerald: gSaveBlock1Ptr; playerPartyCount em +0x234 (depois do mapView).
+    saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5D8C, 0x234)),
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -540,6 +559,8 @@ const RUBY: GameProfile = GameProfile {
     prize_menu: None,
     coins: None,
     quest_log: None,
+    // pokeruby: gSaveBlock1 fixo em 0x02025734; playerPartyCount em +0x234.
+    saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -571,6 +592,7 @@ const SAPPHIRE: GameProfile = GameProfile {
     prize_menu: None,
     coins: None,
     quest_log: None,
+    saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -802,6 +824,8 @@ const FIRERED: GameProfile = GameProfile {
     // Achado no FireRed rev 1: 1 do início ao fim da retrospectiva; um B uns
     // frames depois de ela começar a encerra (~140 frames a menos por tentativa).
     quest_log: Some(0x0203_1DD8),
+    // pokefirered: gSaveBlock1Ptr; playerPartyCount em +0x34 (sem mapView).
+    saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5008, 0x34)),
     targets: FIRERED_TARGETS,
 };
 

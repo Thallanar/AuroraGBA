@@ -22,6 +22,12 @@ _(vazio)_
   já dava ~144 fps e a Máxima (limitada pela CPU, ~170 fps) quase não se
   distinguia dele. Agora as velocidades seguem o pacer: 1× = 60 fps, N× = N
   vezes isso, Máxima = o orçamento da atualização.
+- **Inicial do FR/LG ia pra tela de apelido** (StaticGift) — #95. A correção do
+  Beldum (#77) fotografava o time quando ele aparecia na RAM; no inicial o save
+  tem o time vazio, então o 1º Pokémon a aparecer era o próprio inicial,
+  marcado como "já estava aí". A caça nunca o achava e o A-mash seguia até o
+  apelido. Agora os slots ocupados vêm do tamanho do time gravado no save
+  (`SaveBlock1.playerPartyCount`), conferido nos saves reais de E/R/FR/LG.
 
 - **Desktop preso em 48 Hz num monitor de 144 Hz** (pacing) — #79. Anotado
   como "~130 de 144", mas o trace mostrou o app preso em 1 atualização a cada
