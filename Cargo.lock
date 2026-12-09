@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "auroragba-android"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "android_logger",
  "auroragba-core",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "auroragba-core"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "bincode",
  "bitflags 2.11.1",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "auroragba-desktop"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "anyhow",
  "auroragba-core",
@@ -654,14 +654,14 @@ dependencies = [
 
 [[package]]
 name = "auroragba-link"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "auroragba-core",
 ]
 
 [[package]]
 name = "auroragba-scale"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "hqx",
  "xbrz-rs",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "auroragba-shiny"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "auroragba-core",
  "log",

@@ -61,7 +61,8 @@ impl Gba {
     pub fn step(&mut self) -> u32 {
         let cycles = self.cpu.step(&mut self.bus);
 
-        self.bus.apu.tick(cycles);
+        // APU em batch: avança só quando observado (ver `Bus::apu_pending`).
+        self.bus.step_apu(cycles);
         // Timers em batch: só ticam de fato no próximo overflow (e fazem
         // catch-up nos acessos a registrador). O Direct Sound e as IRQs de timer
         // são tratados dentro do flush, então não há mais `timer_irqs` aqui.
@@ -152,6 +153,7 @@ impl Gba {
         while cycles < 280_896 {
             cycles += self.step();
         }
+        self.bus.flush_apu();
     }
 
     /// Executa ~`target` ciclos (para no fim da instrução que cruzar a meta) e
@@ -163,6 +165,7 @@ impl Gba {
         while cycles < target {
             cycles += self.step();
         }
+        self.bus.flush_apu();
         cycles
     }
 
@@ -184,9 +187,11 @@ impl Gba {
         while cycles < target {
             cycles += self.step();
             if self.bus.io.sio.link.pending_start {
+                self.bus.flush_apu();
                 return (cycles, true);
             }
         }
+        self.bus.flush_apu();
         (cycles, false)
     }
 

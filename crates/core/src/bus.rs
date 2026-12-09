@@ -72,6 +72,14 @@ pub struct Bus {
     /// (ver `Gba::save_state`) e as tabelas são recalculadas na carga.
     #[cfg_attr(feature = "save-states", serde(skip))]
     pub(crate) timing: MemTiming,
+
+    /// Ciclos de CPU ainda não entregues ao APU (batch, como os timers). O APU
+    /// só é avançado quando alguém observa o estado dele: acesso a registrador
+    /// de som, amostra consumida da FIFO (overflow de timer) e o fim de
+    /// `run_frame`/`run_cycles`. Fora do save state: os `run_*` terminam com
+    /// isto em zero.
+    #[cfg_attr(feature = "save-states", serde(skip))]
+    apu_pending: u32,
 }
 
 /// Custo, em ciclos, dos acessos à memória feitos pelas instruções (não pelo
@@ -288,6 +296,7 @@ impl Bus {
             timer_countdown: 0,
             sound_dma_check: true,
             timing: MemTiming::default(),
+            apu_pending: 0,
         }
     }
 
@@ -295,6 +304,21 @@ impl Bus {
 
     /// Endereços dos registradores de timer (TM0..TM3, counter + control).
     const TIMER_REGS: std::ops::RangeInclusive<u32> = 0x0400_0100..=0x0400_010F;
+
+    /// Acumula `cycles` para o APU (ver `apu_pending`).
+    #[inline]
+    pub fn step_apu(&mut self, cycles: u32) {
+        self.apu_pending += cycles;
+    }
+
+    /// Entrega ao APU os ciclos pendentes (gera as amostras até agora).
+    #[inline]
+    pub fn flush_apu(&mut self) {
+        if self.apu_pending > 0 {
+            let c = std::mem::take(&mut self.apu_pending);
+            self.apu.tick(c);
+        }
+    }
 
     /// Avança o relógio dos timers por `cycles`, em batch: só toca de fato nos
     /// timers quando a contagem até o próximo overflow zera. Na imensa maioria
@@ -320,6 +344,10 @@ impl Bus {
         let pending = std::mem::take(&mut self.timer_pending);
         if pending > 0 {
             let t = self.io.timers.tick(pending);
+            if t.snd_overflows != [0, 0] {
+                // O APU precisa estar em dia antes de a FIFO andar.
+                self.flush_apu();
+            }
             // Direct Sound: cada overflow dos timers 0/1 avança 1 amostra da FIFO.
             for (i, &count) in t.snd_overflows.iter().enumerate() {
                 for _ in 0..count {
@@ -388,6 +416,7 @@ impl Bus {
                 } else if addr < 0x0400_0060 {
                     self.ppu.read_u8(addr)
                 } else if addr < 0x0400_00B0 {
+                    self.flush_apu();
                     self.apu.read_u8(addr) // registradores de som (0x60-0xAF)
                 } else {
                     // Ler um counter de timer exige o valor atual: faz catch-up
@@ -541,6 +570,7 @@ impl Bus {
                 } else if addr < 0x0400_0060 {
                     self.ppu.write_u8(addr, val);
                 } else if addr < 0x0400_00B0 {
+                    self.flush_apu();
                     self.apu.write_u8(addr, val); // registradores de som (0x60-0xAF)
                 } else if Self::TIMER_REGS.contains(&addr) {
                     // Catch-up sob a config ANTIGA, aplica a escrita, e ressincroniza
