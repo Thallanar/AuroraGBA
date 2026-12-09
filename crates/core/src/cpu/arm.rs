@@ -226,6 +226,10 @@ fn exec_data_processing<const OPCODE: u32, const IMM: bool, const S: bool>(
 
     let carry_in = cpu.cpsr.c();
     let (op2, shifter_carry) = compute_operand2::<IMM>(cpu, instr, carry_in);
+    // Shift pela quantidade num registrador custa 1 ciclo interno.
+    if !IMM && (instr & (1 << 4)) != 0 {
+        cpu.internal += 1;
+    }
 
     let mut a = cpu.regs.get(rn);
     // Rn=R15 com shift por registrador → lê PC+12 (+4 a mais do +8 normal).
@@ -428,6 +432,7 @@ fn exec_multiply(cpu: &mut Cpu, instr: u32) {
     let rm = (instr & 0xF) as usize;
 
     let mut result = cpu.regs.get(rm).wrapping_mul(cpu.regs.get(rs));
+    cpu.internal += super::mul_cycles(cpu.regs.get(rs)) + accumulate as u32;
     if accumulate {
         result = result.wrapping_add(cpu.regs.get(rn));
     }
@@ -453,6 +458,7 @@ fn exec_multiply_long(cpu: &mut Cpu, instr: u32) {
 
     let a = cpu.regs.get(rm);
     let b = cpu.regs.get(rs);
+    cpu.internal += super::mul_cycles(b) + 1 + accumulate as u32;
 
     let mut product: u64 = if signed {
         ((a as i32 as i64).wrapping_mul(b as i32 as i64)) as u64
@@ -520,11 +526,11 @@ fn exec_single_data_transfer<const LOAD: bool, const BYTE: bool, const IMM: bool
 
     if LOAD {
         let value = if BYTE {
-            bus.read_u8(addr) as u32
+            bus.cpu_read_u8(addr) as u32
         } else {
             // LDR com endereço desalinhado faz ROR para alinhar (quirk do ARMv4).
             let aligned = addr & !0x3;
-            let v = bus.read_u32(aligned);
+            let v = bus.cpu_read_u32(aligned);
             let rot = (addr & 0x3) * 8;
             v.rotate_right(rot)
         };
@@ -536,9 +542,9 @@ fn exec_single_data_transfer<const LOAD: bool, const BYTE: bool, const IMM: bool
             value = value.wrapping_add(4);
         }
         if BYTE {
-            bus.write_u8(addr, value as u8);
+            bus.cpu_write_u8(addr, value as u8);
         } else {
-            bus.write_u32(addr & !0x3, value);
+            bus.cpu_write_u32(addr & !0x3, value);
         }
     }
 
@@ -595,7 +601,7 @@ fn exec_halfword_transfer(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
                 // LDRH: unsigned halfword.
                 // Endereço desalinhado em halfword: ROR de 8 bits.
                 let aligned = addr & !1;
-                let v = bus.read_u16(aligned) as u32;
+                let v = bus.cpu_read_u16(aligned) as u32;
                 if addr & 1 != 0 {
                     v.rotate_right(8)
                 } else {
@@ -604,14 +610,14 @@ fn exec_halfword_transfer(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
             }
             0b10 => {
                 // LDRSB: signed byte.
-                bus.read_u8(addr) as i8 as i32 as u32
+                bus.cpu_read_u8(addr) as i8 as i32 as u32
             }
             0b11 => {
                 // LDRSH: signed halfword. Se desalinhado, vira LDRSB!
                 if addr & 1 != 0 {
-                    bus.read_u8(addr) as i8 as i32 as u32
+                    bus.cpu_read_u8(addr) as i8 as i32 as u32
                 } else {
-                    bus.read_u16(addr) as i16 as i32 as u32
+                    bus.cpu_read_u16(addr) as i16 as i32 as u32
                 }
             }
             _ => 0,
@@ -620,7 +626,7 @@ fn exec_halfword_transfer(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
     } else if sh == 0b01 {
         // STRH (apenas SH=01 é válido para store nesse formato).
         let v = cpu.regs.get(rd);
-        bus.write_u16(addr & !1, v as u16);
+        bus.cpu_write_u16(addr & !1, v as u16);
     }
 
     let final_addr = base.wrapping_add(signed_offset);
@@ -704,7 +710,7 @@ fn exec_block_data_transfer(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
             continue;
         }
         if load {
-            let v = bus.read_u32(addr);
+            let v = bus.cpu_read_u32(addr);
             if i == 15 {
                 cpu.set_pc_arm(v);
             } else {
@@ -719,7 +725,7 @@ fn exec_block_data_transfer(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
                 // → grava-se o valor já com writeback, não o original.
                 v = final_addr;
             }
-            bus.write_u32(addr, v);
+            bus.cpu_write_u32(addr, v);
         }
         addr = addr.wrapping_add(4);
     }
@@ -754,14 +760,14 @@ fn exec_swap(cpu: &mut Cpu, bus: &mut Bus, instr: u32) {
     let store = cpu.regs.get(rm);
 
     if byte {
-        let old = bus.read_u8(addr) as u32;
-        bus.write_u8(addr, store as u8);
+        let old = bus.cpu_read_u8(addr) as u32;
+        bus.cpu_write_u8(addr, store as u8);
         cpu.regs.set(rd, old);
     } else {
         // Leitura de word com o quirk de rotação do ARMv4 em endereço desalinhado.
         let aligned = addr & !0x3;
-        let old = bus.read_u32(aligned).rotate_right((addr & 0x3) * 8);
-        bus.write_u32(aligned, store);
+        let old = bus.cpu_read_u32(aligned).rotate_right((addr & 0x3) * 8);
+        bus.cpu_write_u32(aligned, store);
         cpu.regs.set(rd, old);
     }
 }
