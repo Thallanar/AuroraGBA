@@ -353,6 +353,13 @@ Otimizações estruturais do interpretador, medidas em release headless.
       real em todas as atualizações, orçamento proporcional ao monitor — antes
       rodava N× os frames do Pacer em rajadas (0/N por vsync), travando a tela
       e desperdiçando CPU em 144 Hz.
+- [X] Caminhos quentes pós-timing (perfil de 08/dez, todos bit-idênticos em
+      áudio **e vídeo** — `audiohash` agora hasheia o framebuffer e entra no
+      overworld com um `.sav`; RTC congelável com `AURORAGBA_RTC_FIXED`):
+      catch-up dos timers em O(1); PPU tile a tile + ordem das camadas por
+      linha; APU em batch (só avança quando observado) com canais por evento.
+      Emerald ~472 → ~658 fps (×11). Próximos candidatos: cache de decode
+      para código em IWRAM/EWRAM, cores do PPU em BGR555 até a composição.
 - [ ] JIT (recompilação dinâmica) — só se o profiling provar necessidade depois
       de esgotar o interpretador. Trabalho de semanas; mantido como último recurso.
 
@@ -480,8 +487,9 @@ Otimizações estruturais do interpretador, medidas em release headless.
   timers ciclo-exato; fast-forward por menu no Android; **pacing uniforme no
   desktop** (ritmo pelo monitor + controle de taxa dinâmico no áudio, #74).
 - [~] Fase 10 — Aceleração do core: cache de decode + handlers monomorfizados
-  + refill de FIFO por evento + **timing real das instruções** (×7,8 headless no
-  Emerald) entregues; JIT só se o profiling provar necessidade.
+  + refill de FIFO por evento + **timing real das instruções** + timers/PPU/APU
+  otimizados (×11 headless no Emerald) entregues; JIT só se o profiling provar
+  necessidade.
 - [~] Fase Link — Cabo de link: SIO desconectado → lockstep TCP → **trade Gen 3**
   validada, crate `link` portátil, painel + descoberta LAN (UDP + mDNS) no desktop
   e bindings + painel no Android. Falta link Android↔PC sobre Wi-Fi (latência) e
