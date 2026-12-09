@@ -55,6 +55,19 @@ pub struct Bus {
     /// [`Timers::cycles_until_event`](crate::timer::Timers::cycles_until_event).
     #[cfg_attr(feature = "save-states", serde(skip))]
     timer_countdown: i64,
+    /// Algo pode ter feito uma FIFO do Direct Sound precisar de refill desde a
+    /// última checagem: amostra consumida (overflow de timer), escrita em
+    /// registrador de som/DMA, ou DMA rodado. O `Gba::step` só procura refill
+    /// com isto ligado e o desliga quando a busca não acha nada — antes a busca
+    /// rodava a cada instrução (~8-10% do frame). Na carga de save state volta
+    /// ligado (checagem conservadora).
+    #[cfg_attr(feature = "save-states", serde(skip, default = "yes"))]
+    pub(crate) sound_dma_check: bool,
+}
+
+#[cfg(feature = "save-states")]
+fn yes() -> bool {
+    true
 }
 
 impl Bus {
@@ -74,6 +87,7 @@ impl Bus {
             cartridge: Cartridge::default(),
             timer_pending: 0,
             timer_countdown: 0,
+            sound_dma_check: true,
         }
     }
 
@@ -110,6 +124,7 @@ impl Bus {
             for (i, &count) in t.snd_overflows.iter().enumerate() {
                 for _ in 0..count {
                     self.apu.on_timer_overflow(i as u8);
+                    self.sound_dma_check = true;
                 }
             }
             if t.irqs != 0 {
@@ -269,6 +284,10 @@ impl Bus {
             0x2 => self.ewram[(addr as usize) & 0x3FFFF] = val,
             0x3 => self.iwram[(addr as usize) & 0x7FFF] = val,
             0x4 => {
+                // Som (SOUNDCNT/FIFOs) e DMA: podem mudar a condição de refill.
+                if (0x0400_0080..DMA_END).contains(&addr) {
+                    self.sound_dma_check = true;
+                }
                 if (DMA_BASE..DMA_END).contains(&addr) {
                     // Habilitar um canal com timing imediato dispara a cópia já.
                     if let Some(n) = self.dma.write_u8(addr, val) {
@@ -450,6 +469,7 @@ impl Bus {
 
         let raise_irq = ch.irq_on_end();
         self.dma.channels[n] = ch;
+        self.sound_dma_check = true;
         if raise_irq {
             self.io.raise(1 << (8 + n)); // DMA0..3 = bits 8..11
         }

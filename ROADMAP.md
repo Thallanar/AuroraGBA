@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-11-23_
+_Última atualização: 2026-12-08_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -337,6 +337,15 @@ Otimizações estruturais do interpretador, medidas em release headless.
       opcode a cada execução.
 - [X] Handlers monomorfizados por sub-opcode (#38) — dispatch especializado em
       vez de ramificar dentro do handler genérico.
+- [X] Refill das FIFOs de som só quando algo muda (perfil de 08/dez): a busca
+      rodava a cada instrução (~8-10% do frame). Áudio bit-idêntico;
+      Emerald 271 → 298 fps (×5,0) no i5-12400.
+- [ ] **Timing real das instruções** — hoje toda instrução custa 1 ciclo (sem
+      waitstates/WAITCNT, acesso sequencial × não-sequencial, ciclos internos),
+      então o jogo roda ~2-3× mais instruções por frame que no hardware: é o
+      teto atual do fast-forward (~×5). Experimento descartável (custo fixo de
+      2-3 ciclos) deu ×6,7-×7,8. Muda o timing (não é bit-idêntico): revalidar
+      jogos, Shiny Hunter e link.
 - [ ] JIT (recompilação dinâmica) — só se o profiling provar necessidade depois
       de esgotar o interpretador. Trabalho de semanas; mantido como último recurso.
 
@@ -464,7 +473,9 @@ Otimizações estruturais do interpretador, medidas em release headless.
   timers ciclo-exato; fast-forward por menu no Android; **pacing uniforme no
   desktop** (ritmo pelo monitor + controle de taxa dinâmico no áudio, #74).
 - [~] Fase 10 — Aceleração do core: cache de decode + handlers monomorfizados
-  entregues; JIT só se o profiling provar necessidade.
+  + refill de FIFO por evento entregues; próximo: **timing real das instruções**
+  (hoje 1 ciclo/instrução, o teto do fast-forward); JIT só se o profiling provar
+  necessidade.
 - [~] Fase Link — Cabo de link: SIO desconectado → lockstep TCP → **trade Gen 3**
   validada, crate `link` portátil, painel + descoberta LAN (UDP + mDNS) no desktop
   e bindings + painel no Android. Falta link Android↔PC sobre Wi-Fi (latência) e
