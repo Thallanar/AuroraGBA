@@ -301,25 +301,50 @@ impl Ppu {
         // 3. Composição por pixel: junta as camadas de trás pra frente achando
         //    top-1/top-2, aplica janelas (quem aparece + se o efeito liga) e
         //    então o blending.
+        //
+        // Ordem de trás pra frente dos BGs ligados, resolvida uma vez por linha:
+        // prioridade 3 → 0 e, no mesmo nível, BG maior → menor.
+        let mut order = [(0u8, 0usize); 4];
+        let mut n_order = 0;
+        for prio in (0..=3u8).rev() {
+            for bg in (0..4usize).rev() {
+                if bg_on[bg] && bg_prio[bg] == prio {
+                    order[n_order] = (prio, bg);
+                    n_order += 1;
+                }
+            }
+        }
+        let order = &order[..n_order];
+        let any_window = self.dispcnt & (0b111 << 13) != 0;
         for x in 0..SCREEN_WIDTH {
-            let win = self.window_mask(x, yu, obj_win[x]);
+            let win = if any_window {
+                self.window_mask(x, yu, obj_win[x])
+            } else {
+                0x3F
+            };
 
             // Camada do topo e a de baixo: (cor, layer_id, é_OBJ_semi).
             let mut top = (backdrop, LAYER_BD, false);
             let mut sub = (backdrop, LAYER_BD);
-            // Empurra de trás (prio 3) pra frente (prio 0). No mesmo nível de
-            // prioridade, OBJ fica à frente dos BGs, e BG menor à frente do maior.
-            for prio in (0..=3u8).rev() {
-                for bg in (0..4usize).rev() {
-                    if bg_on[bg] && bg_prio[bg] == prio && bg_op[bg][x] && win & (1 << bg) != 0 {
-                        sub = (top.0, top.1);
-                        top = (bg_c[bg][x], bg as u8, false);
-                    }
-                }
-                if obj_prio[x] == prio && win & (1 << LAYER_OBJ) != 0 {
+            // Empurra de trás pra frente. O OBJ entra logo depois dos BGs da
+            // mesma prioridade (fica à frente deles) e antes dos de prioridade
+            // menor. `obj_prio == 255` = sem sprite aqui.
+            let op = obj_prio[x];
+            let mut obj_pending = op <= 3 && win & (1 << LAYER_OBJ) != 0;
+            for &(prio, bg) in order {
+                if obj_pending && prio < op {
                     sub = (top.0, top.1);
                     top = (obj_c[x], LAYER_OBJ, obj_semi[x]);
+                    obj_pending = false;
                 }
+                if bg_op[bg][x] && win & (1 << bg) != 0 {
+                    sub = (top.0, top.1);
+                    top = (bg_c[bg][x], bg as u8, false);
+                }
+            }
+            if obj_pending {
+                sub = (top.0, top.1);
+                top = (obj_c[x], LAYER_OBJ, obj_semi[x]);
             }
 
             let effect = win & (1 << 5) != 0;
@@ -457,6 +482,11 @@ impl Ppu {
         let map_y = by / 8;
         let py = by % 8;
 
+        if mh == 1 {
+            self.render_text_bg_runs(cnt, hofs, map_y, py, width, vram, palette, color, opaque);
+            return;
+        }
+
         for x in 0..SCREEN_WIDTH {
             let ex = (x / mh) * mh;
             let bx = (ex + hofs) & (width - 1);
@@ -509,6 +539,82 @@ impl Ppu {
             }
             color[x] = palette_color(palette, color_idx);
             opaque[x] = true;
+        }
+    }
+
+    /// Caminho sem mosaic do [`Self::render_text_bg`], tile a tile: a entrada
+    /// do mapa (tile, flips, paleta) é lida uma vez por tile em vez de por
+    /// pixel. Pixel a pixel idêntico ao caminho genérico.
+    #[allow(clippy::too_many_arguments)]
+    fn render_text_bg_runs(
+        &self,
+        cnt: u16,
+        hofs: usize,
+        map_y: usize,
+        py: usize,
+        width: usize,
+        vram: &[u8],
+        palette: &[u8],
+        color: &mut [[u8; 4]; SCREEN_WIDTH],
+        opaque: &mut [bool; SCREEN_WIDTH],
+    ) {
+        let char_base = (((cnt >> 2) & 0b11) as usize) * 0x4000;
+        let is_8bpp = cnt & (1 << 7) != 0;
+        let screen_base = (((cnt >> 8) & 0x1F) as usize) * 0x800;
+        let size = (cnt >> 14) & 0b11;
+
+        let mut x = 0;
+        while x < SCREEN_WIDTH {
+            let bx = (x + hofs) & (width - 1);
+            let map_x = bx / 8;
+            let first = bx % 8;
+            let run = (8 - first).min(SCREEN_WIDTH - x);
+
+            let sb = match size {
+                0 => 0,
+                1 => map_x / 32,
+                2 => map_y / 32,
+                _ => (map_y / 32) * 2 + (map_x / 32),
+            };
+            let entry_addr = screen_base + sb * 0x800 + ((map_y % 32) * 32 + map_x % 32) * 2;
+            if entry_addr + 1 >= vram.len() {
+                x += run;
+                continue;
+            }
+            let entry = u16::from_le_bytes([vram[entry_addr], vram[entry_addr + 1]]);
+            let tile_num = (entry & 0x3FF) as usize;
+            let hflip = entry & (1 << 10) != 0;
+            let vflip = entry & (1 << 11) != 0;
+            let pal_bank = ((entry >> 12) & 0xF) as usize;
+            let fy = if vflip { 7 - py } else { py };
+
+            for k in 0..run {
+                let px = first + k;
+                let fx = if hflip { 7 - px } else { px };
+                let color_idx = if is_8bpp {
+                    let addr = char_base + tile_num * 64 + fy * 8 + fx;
+                    match vram.get(addr) {
+                        Some(&v) => v as usize,
+                        None => continue,
+                    }
+                } else {
+                    let addr = char_base + tile_num * 32 + fy * 4 + fx / 2;
+                    let Some(&byte) = vram.get(addr) else {
+                        continue;
+                    };
+                    let nibble = if fx & 1 == 0 { byte & 0xF } else { byte >> 4 } as usize;
+                    if nibble == 0 {
+                        continue;
+                    }
+                    pal_bank * 16 + nibble
+                };
+                if color_idx == 0 {
+                    continue;
+                }
+                color[x + k] = palette_color(palette, color_idx);
+                opaque[x + k] = true;
+            }
+            x += run;
         }
     }
 
