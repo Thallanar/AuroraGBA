@@ -34,6 +34,29 @@ pub struct Cpu {
     /// state (é derivado da ROM); reconstruído sob demanda após um load.
     #[cfg_attr(feature = "save-states", serde(skip))]
     pub(crate) cache: DecodeCache,
+    /// Ciclos internos (I) da instrução corrente: multiplicação, shift por
+    /// registrador, o ciclo extra dos loads. Zerado a cada instrução.
+    #[cfg_attr(feature = "save-states", serde(skip))]
+    pub(crate) internal: u32,
+}
+
+/// Ciclos internos de uma multiplicação pelo valor do multiplicador (ARM7TDMI):
+/// 1 se os 24 bits de cima são todos 0 ou todos 1, 2 com 16, 3 com 8, senão 4.
+#[inline]
+pub(crate) fn mul_cycles(v: u32) -> u32 {
+    let top = |bits: u32| {
+        let t = v >> bits;
+        t == 0 || t == u32::MAX >> bits
+    };
+    if top(8) {
+        1
+    } else if top(16) {
+        2
+    } else if top(24) {
+        3
+    } else {
+        4
+    }
 }
 
 /// Handler de execução pré-resolvido (decode até a folha). Mesmo tipo para ARM
@@ -126,6 +149,7 @@ impl Cpu {
             halted: false,
             stats: CpuStats::default(),
             cache: DecodeCache::default(),
+            internal: 0,
         };
         // Reset state: Supervisor mode, IRQ/FIQ off, ARM, PC=0 (vetor reset).
         cpu.cpsr = Cpsr(CpuMode::Supervisor as u32 | PsrFlags::I.bits() | PsrFlags::F.bits());
@@ -134,7 +158,9 @@ impl Cpu {
         cpu
     }
 
-    /// Executa uma instrução. Retorna ciclos consumidos (placeholder = 1).
+    /// Executa uma instrução e devolve os ciclos que ela custou: fetch do
+    /// código (com o prefetch do cartucho), acessos de dados pelas esperas de
+    /// cada região, ciclos internos e o recarregamento do pipeline num desvio.
     pub fn step(&mut self, bus: &mut Bus) -> u32 {
         // Halt (SWI Halt/IntrWait): dorme queimando ciclos até IE & IF != 0,
         // independentemente do IME. O timer/PPU continuam avançando no `Gba::step`.
@@ -149,7 +175,7 @@ impl Cpu {
         // Atende IRQ pendente ANTES de executar (se permitido pelo CPSR).
         if bus.io.irq_pending() && !self.cpsr.irq_disabled() {
             self.enter_irq();
-            return 1;
+            return 1 + bus.timing.refill(0x0000_0018, 2);
         }
 
         if self.cpsr.thumb() {
@@ -189,6 +215,9 @@ impl Cpu {
         let exec_pc = self.regs.pc();
         let (instr, handler) = self.fetch_decode_arm(exec_pc, bus);
         self.stats.arm_executed += 1;
+        let fetch = bus.timing.fetch(exec_pc, 2);
+        bus.timing.begin();
+        self.internal = 0;
 
         // Pré-adianta PC em +8 ANTES de execute, simulando o pipeline:
         // quando a instrução ler PC, vê exec_pc + 8.
@@ -196,24 +225,43 @@ impl Cpu {
         arm::execute_decoded(self, bus, instr, handler);
 
         // Se não houve branch, queremos terminar com PC = exec_pc + 4.
-        if !self.branched {
+        let branched = self.branched;
+        if !branched {
             self.regs.set_pc(exec_pc.wrapping_add(4));
         }
         self.branched = false;
-        1
+        self.finish_cycles(bus, fetch, branched)
+    }
+
+    /// Fecha a conta da instrução: fetch + dados + internos (+ pipeline se
+    /// desviou). Os ciclos fora do cartucho alimentam o prefetch.
+    #[inline]
+    fn finish_cycles(&mut self, bus: &mut Bus, fetch: u32, branched: bool) -> u32 {
+        let internal = self.internal + bus.timing.did_read as u32;
+        bus.timing.prefetch_idle(internal);
+        let mut cycles = fetch + bus.timing.data + internal;
+        if branched {
+            let halfwords = if self.cpsr.thumb() { 1 } else { 2 };
+            cycles += bus.timing.refill(self.regs.pc(), halfwords);
+        }
+        cycles
     }
 
     fn step_thumb(&mut self, bus: &mut Bus) -> u32 {
         let exec_pc = self.regs.pc();
         let (instr, handler) = self.fetch_decode_thumb(exec_pc, bus);
         self.stats.thumb_executed += 1;
+        let fetch = bus.timing.fetch(exec_pc, 1);
+        bus.timing.begin();
+        self.internal = 0;
         self.regs.set_pc(exec_pc.wrapping_add(4));
         handler(self, bus, instr);
-        if !self.branched {
+        let branched = self.branched;
+        if !branched {
             self.regs.set_pc(exec_pc.wrapping_add(2));
         }
         self.branched = false;
-        1
+        self.finish_cycles(bus, fetch, branched)
     }
 
     /// Fetch+decode ARM, pelo cache quando o PC está na ROM. O fetch de RAM

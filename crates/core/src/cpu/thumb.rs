@@ -272,6 +272,12 @@ fn fmt4_alu<const OP: u32>(cpu: &mut Cpu, _bus: &mut Bus, i: u32) {
     let a = cpu.regs.get(rd);
     let b = cpu.regs.get(rs);
     let c_in = cpu.cpsr.c();
+    // Shift por registrador: 1 ciclo interno; MUL: pelo multiplicador (Rd).
+    match OP {
+        0x2 | 0x3 | 0x4 | 0x7 => cpu.internal += 1,
+        0xD => cpu.internal += super::mul_cycles(a),
+        _ => {}
+    }
 
     let (write, value, set_cv) = match OP {
         0x0 => (true, a & b, None), // AND
@@ -379,7 +385,7 @@ fn fmt6_pc_relative_load(cpu: &mut Cpu, bus: &mut Bus, i: u32) {
     let rd = ((i >> 8) & 7) as usize;
     let imm = (i & 0xFF) * 4;
     let pc = cpu.regs.pc() & !3;
-    let v = bus.read_u32(pc.wrapping_add(imm));
+    let v = bus.cpu_read_u32(pc.wrapping_add(imm));
     cpu.regs.set(rd, v);
 }
 
@@ -397,19 +403,19 @@ fn fmt7_load_store_reg_offset<const LOAD: bool, const BYTE: bool>(
 
     if LOAD {
         let v = if BYTE {
-            bus.read_u8(addr) as u32
+            bus.cpu_read_u8(addr) as u32
         } else {
             let aligned = addr & !3;
-            let v = bus.read_u32(aligned);
+            let v = bus.cpu_read_u32(aligned);
             v.rotate_right((addr & 3) * 8)
         };
         cpu.regs.set(rd, v);
     } else {
         let v = cpu.regs.get(rd);
         if BYTE {
-            bus.write_u8(addr, v as u8);
+            bus.cpu_write_u8(addr, v as u8);
         } else {
-            bus.write_u32(addr & !3, v);
+            bus.cpu_write_u32(addr & !3, v);
         }
     }
 }
@@ -426,25 +432,25 @@ fn fmt8_load_store_sign_ext<const H: bool, const S: bool>(cpu: &mut Cpu, bus: &m
         (false, false) => {
             // STRH
             let v = cpu.regs.get(rd);
-            bus.write_u16(addr & !1, v as u16);
+            bus.cpu_write_u16(addr & !1, v as u16);
             return;
         }
         (false, true) => {
             // LDRH
             let aligned = addr & !1;
-            let v = bus.read_u16(aligned) as u32;
+            let v = bus.cpu_read_u16(aligned) as u32;
             if addr & 1 != 0 {
                 v.rotate_right(8)
             } else {
                 v
             }
         }
-        (true, false) => bus.read_u8(addr) as i8 as i32 as u32, // LDRSB
+        (true, false) => bus.cpu_read_u8(addr) as i8 as i32 as u32, // LDRSB
         (true, true) => {
             if addr & 1 != 0 {
-                bus.read_u8(addr) as i8 as i32 as u32
+                bus.cpu_read_u8(addr) as i8 as i32 as u32
             } else {
-                bus.read_u16(addr) as i16 as i32 as u32
+                bus.cpu_read_u16(addr) as i16 as i32 as u32
             }
         }
     };
@@ -468,19 +474,19 @@ fn fmt9_load_store_imm_offset<const BYTE: bool, const LOAD: bool>(
 
     if LOAD {
         let v = if BYTE {
-            bus.read_u8(addr) as u32
+            bus.cpu_read_u8(addr) as u32
         } else {
             let aligned = addr & !3;
-            let v = bus.read_u32(aligned);
+            let v = bus.cpu_read_u32(aligned);
             v.rotate_right((addr & 3) * 8)
         };
         cpu.regs.set(rd, v);
     } else {
         let v = cpu.regs.get(rd);
         if BYTE {
-            bus.write_u8(addr, v as u8);
+            bus.cpu_write_u8(addr, v as u8);
         } else {
-            bus.write_u32(addr & !3, v);
+            bus.cpu_write_u32(addr & !3, v);
         }
     }
 }
@@ -495,11 +501,11 @@ fn fmt10_load_store_halfword<const LOAD: bool>(cpu: &mut Cpu, bus: &mut Bus, i: 
 
     if LOAD {
         let aligned = addr & !1;
-        let v = bus.read_u16(aligned) as u32;
+        let v = bus.cpu_read_u16(aligned) as u32;
         cpu.regs
             .set(rd, if addr & 1 != 0 { v.rotate_right(8) } else { v });
     } else {
-        bus.write_u16(addr & !1, cpu.regs.get(rd) as u16);
+        bus.cpu_write_u16(addr & !1, cpu.regs.get(rd) as u16);
     }
 }
 
@@ -511,10 +517,10 @@ fn fmt11_sp_relative<const LOAD: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32) {
     let addr = cpu.regs.sp().wrapping_add(offset);
 
     if LOAD {
-        let v = bus.read_u32(addr & !3);
+        let v = bus.cpu_read_u32(addr & !3);
         cpu.regs.set(rd, v.rotate_right((addr & 3) * 8));
     } else {
-        bus.write_u32(addr & !3, cpu.regs.get(rd));
+        bus.cpu_write_u32(addr & !3, cpu.regs.get(rd));
     }
 }
 
@@ -555,12 +561,12 @@ fn fmt14_push_pop<const POP: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32) {
         let mut sp = cpu.regs.sp();
         for r in 0..8 {
             if list & (1 << r) != 0 {
-                cpu.regs.set(r as usize, bus.read_u32(sp));
+                cpu.regs.set(r as usize, bus.cpu_read_u32(sp));
                 sp = sp.wrapping_add(4);
             }
         }
         if extra {
-            let pc = bus.read_u32(sp);
+            let pc = bus.cpu_read_u32(sp);
             sp = sp.wrapping_add(4);
             // Em ARMv4T, bit 0 do PC popado indica estado (mas em THUMB sempre fica THUMB).
             cpu.set_pc_thumb(pc & !1);
@@ -574,12 +580,12 @@ fn fmt14_push_pop<const POP: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32) {
         let start = sp;
         for r in 0..8 {
             if list & (1 << r) != 0 {
-                bus.write_u32(sp, cpu.regs.get(r as usize));
+                bus.cpu_write_u32(sp, cpu.regs.get(r as usize));
                 sp = sp.wrapping_add(4);
             }
         }
         if extra {
-            bus.write_u32(sp, cpu.regs.lr());
+            bus.cpu_write_u32(sp, cpu.regs.lr());
         }
         cpu.regs.set(13, start);
     }
@@ -595,10 +601,10 @@ fn fmt15_multi_load_store<const LOAD: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32
     // Quirk ARMv4: lista vazia transfere R15 e adianta Rb em 0x40.
     if list == 0 {
         if LOAD {
-            let v = bus.read_u32(addr);
+            let v = bus.cpu_read_u32(addr);
             cpu.set_pc_thumb(v);
         } else {
-            bus.write_u32(addr, cpu.regs.pc().wrapping_add(2));
+            bus.cpu_write_u32(addr, cpu.regs.pc().wrapping_add(2));
         }
         cpu.regs.set(rb, addr.wrapping_add(0x40));
         return;
@@ -612,7 +618,7 @@ fn fmt15_multi_load_store<const LOAD: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32
             continue;
         }
         if LOAD {
-            cpu.regs.set(r as usize, bus.read_u32(addr));
+            cpu.regs.set(r as usize, bus.cpu_read_u32(addr));
         } else {
             // Quirk STM: base na lista e não é o menor → grava o valor com writeback.
             let v = if r as usize == rb && r as usize != lowest {
@@ -620,7 +626,7 @@ fn fmt15_multi_load_store<const LOAD: bool>(cpu: &mut Cpu, bus: &mut Bus, i: u32
             } else {
                 cpu.regs.get(r as usize)
             };
-            bus.write_u32(addr, v);
+            bus.cpu_write_u32(addr, v);
         }
         addr = addr.wrapping_add(4);
     }

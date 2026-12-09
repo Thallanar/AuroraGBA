@@ -18,6 +18,9 @@
 use crate::cartridge::Cartridge;
 use crate::dma::{self, Dma, Timing, DMA_BASE, DMA_END};
 use crate::io::Io;
+
+/// Registrador de esperas do cartucho (WAITCNT).
+const WAITCNT: u32 = 0x0400_0204;
 use crate::ppu::Ppu;
 
 #[cfg_attr(feature = "save-states", derive(serde::Serialize, serde::Deserialize))]
@@ -63,6 +66,202 @@ pub struct Bus {
     /// ligado (checagem conservadora).
     #[cfg_attr(feature = "save-states", serde(skip, default = "yes"))]
     pub(crate) sound_dma_check: bool,
+
+    /// Timing dos acessos da CPU (ver [`MemTiming`]). Fora do
+    /// corpo do save state para não mudar o formato: o WAITCNT vai num trailer
+    /// (ver `Gba::save_state`) e as tabelas são recalculadas na carga.
+    #[cfg_attr(feature = "save-states", serde(skip))]
+    pub(crate) timing: MemTiming,
+}
+
+/// Custo, em ciclos, dos acessos à memória feitos pelas instruções (não pelo
+/// DMA nem pelo frontend), por região (`addr >> 24`), conforme o GBATEK:
+///
+/// - 16/8 bits: `n16` (não-sequencial) / `s16` (sequencial);
+/// - 32 bits: nas regiões de barramento de 16 bits (EWRAM, paleta, VRAM, ROM)
+///   são dois acessos de 16 (N+S ou S+S); nas de 32 bits, um só.
+///
+/// A ROM tem esperas configuráveis pelo WAITCNT (0x04000204); a EWRAM fica fixa
+/// em 2 esperas (o padrão do 0x04000800, que os jogos não mexem).
+///
+/// Também modela o **buffer de prefetch** do cartucho (WAITCNT bit 14): enquanto
+/// a CPU gasta ciclos fora da ROM (dados em RAM, ciclos internos), o cartucho
+/// adianta até 8 halfwords de código, e o fetch sequencial seguinte custa 1
+/// ciclo em vez de `s16`. Um acesso de dados à ROM ou um desvio esvaziam o buffer.
+#[derive(Clone)]
+pub struct MemTiming {
+    pub waitcnt: u16,
+    n16: [u8; 16],
+    s16: [u8; 16],
+    n32: [u8; 16],
+    s32: [u8; 16],
+    prefetch: bool,
+    /// Ciclos de dados acumulados na instrução corrente.
+    pub(crate) data: u32,
+    /// Endereço que tornaria o próximo acesso de dados sequencial.
+    next_seq: u32,
+    /// A instrução fez leitura de dados (LDR/LDM/POP… custam +1 ciclo interno).
+    pub(crate) did_read: bool,
+    /// Halfwords de código já no buffer de prefetch e progresso do próximo.
+    pf_count: u32,
+    pf_cycles: u32,
+}
+
+impl Default for MemTiming {
+    fn default() -> Self {
+        let mut t = Self {
+            waitcnt: 0,
+            n16: [1; 16],
+            s16: [1; 16],
+            n32: [1; 16],
+            s32: [1; 16],
+            prefetch: false,
+            data: 0,
+            next_seq: u32::MAX,
+            did_read: false,
+            pf_count: 0,
+            pf_cycles: 0,
+        };
+        t.set_waitcnt(0);
+        t
+    }
+}
+
+impl MemTiming {
+    /// Recalcula as tabelas a partir do WAITCNT.
+    pub fn set_waitcnt(&mut self, w: u16) {
+        const N: [u8; 4] = [4, 3, 2, 8];
+        self.waitcnt = w;
+        self.prefetch = w & (1 << 14) != 0;
+        let mut n16 = [1u8; 16];
+        let mut s16 = [1u8; 16];
+        n16[0x2] = 3;
+        s16[0x2] = 3;
+        let ws = [
+            (N[((w >> 2) & 3) as usize], [2, 1][((w >> 4) & 1) as usize]),
+            (N[((w >> 5) & 3) as usize], [4, 1][((w >> 7) & 1) as usize]),
+            (N[((w >> 8) & 3) as usize], [8, 1][((w >> 10) & 1) as usize]),
+        ];
+        for (i, (n, s)) in ws.iter().enumerate() {
+            for r in [0x8 + 2 * i, 0x9 + 2 * i] {
+                n16[r] = 1 + n;
+                s16[r] = 1 + s;
+            }
+        }
+        let sram = 1 + N[(w & 3) as usize];
+        n16[0xE] = sram;
+        s16[0xE] = sram;
+        n16[0xF] = sram;
+        s16[0xF] = sram;
+        let mut n32 = n16;
+        let mut s32 = s16;
+        for r in [0x2, 0x5, 0x6, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD] {
+            n32[r] = n16[r] + s16[r];
+            s32[r] = 2 * s16[r];
+        }
+        self.n16 = n16;
+        self.s16 = s16;
+        self.n32 = n32;
+        self.s32 = s32;
+    }
+
+    #[inline]
+    fn region(addr: u32) -> usize {
+        ((addr >> 24) & 0xF) as usize
+    }
+
+    #[inline]
+    fn is_rom(r: usize) -> bool {
+        (0x8..=0xD).contains(&r)
+    }
+
+    /// Estado do buffer de prefetch (vai no trailer do save state, pra um
+    /// estado carregado seguir ciclo a ciclo igual ao original).
+    pub(crate) fn prefetch_state(&self) -> [u8; 2] {
+        [self.pf_count as u8, self.pf_cycles as u8]
+    }
+
+    pub(crate) fn set_prefetch_state(&mut self, [count, cycles]: [u8; 2]) {
+        self.pf_count = (count as u32).min(8);
+        self.pf_cycles = cycles as u32;
+    }
+
+    /// Começo de uma instrução: zera o acumulado de dados.
+    #[inline]
+    pub(crate) fn begin(&mut self) {
+        self.data = 0;
+        self.next_seq = u32::MAX;
+        self.did_read = false;
+    }
+
+    /// Cobra um acesso de dados de `width` bytes (1, 2 ou 4).
+    #[inline]
+    fn charge(&mut self, addr: u32, width: u32) {
+        let r = Self::region(addr);
+        let seq = addr == self.next_seq;
+        self.next_seq = addr.wrapping_add(width);
+        let c = match (width == 4, seq) {
+            (false, false) => self.n16[r],
+            (false, true) => self.s16[r],
+            (true, false) => self.n32[r],
+            (true, true) => self.s32[r],
+        } as u32;
+        self.data += c;
+        if Self::is_rom(r) {
+            // Dado na ROM: o cartucho para de adiantar código.
+            self.pf_count = 0;
+            self.pf_cycles = 0;
+        } else {
+            self.prefetch_idle(c);
+        }
+    }
+
+    /// `cycles` em que a CPU não usou o cartucho: o prefetch adianta código.
+    #[inline]
+    pub(crate) fn prefetch_idle(&mut self, cycles: u32) {
+        if !self.prefetch || self.pf_count >= 8 {
+            return;
+        }
+        let step = self.s16[0x8] as u32;
+        self.pf_cycles += cycles;
+        while self.pf_cycles >= step && self.pf_count < 8 {
+            self.pf_cycles -= step;
+            self.pf_count += 1;
+        }
+    }
+
+    /// Custo do fetch sequencial de código em `pc` (`halfwords` = 1 THUMB, 2 ARM).
+    #[inline]
+    pub(crate) fn fetch(&mut self, pc: u32, halfwords: u32) -> u32 {
+        let r = Self::region(pc);
+        if Self::is_rom(r) && self.prefetch {
+            if self.pf_count >= halfwords {
+                self.pf_count -= halfwords;
+                return halfwords;
+            }
+            self.pf_count = 0;
+            self.pf_cycles = 0;
+        }
+        if halfwords == 2 {
+            self.s32[r] as u32
+        } else {
+            self.s16[r] as u32
+        }
+    }
+
+    /// Desvio: o pipeline é recarregado com um fetch N + um S no destino, e o
+    /// prefetch recomeça do zero.
+    #[inline]
+    pub(crate) fn refill(&mut self, pc: u32, halfwords: u32) -> u32 {
+        let r = Self::region(pc);
+        self.pf_count = 0;
+        self.pf_cycles = 0;
+        if halfwords == 2 {
+            (self.n32[r] + self.s32[r]) as u32
+        } else {
+            (self.n16[r] + self.s16[r]) as u32
+        }
+    }
 }
 
 #[cfg(feature = "save-states")]
@@ -88,6 +287,7 @@ impl Bus {
             timer_pending: 0,
             timer_countdown: 0,
             sound_dma_check: true,
+            timing: MemTiming::default(),
         }
     }
 
@@ -134,6 +334,45 @@ impl Bus {
         self.timer_countdown = self.io.timers.cycles_until_event() as i64;
     }
 
+    // ─────────────── acessos da CPU (com custo em ciclos) ───────────────
+    //
+    // As instruções usam estes; DMA, BIOS HLE e frontends usam os `read_*`/
+    // `write_*` crus, que não cobram (o acumulado é zerado a cada instrução).
+
+    #[inline]
+    pub(crate) fn cpu_read_u8(&mut self, addr: u32) -> u8 {
+        self.timing.charge(addr, 1);
+        self.timing.did_read = true;
+        self.read_u8(addr)
+    }
+    #[inline]
+    pub(crate) fn cpu_read_u16(&mut self, addr: u32) -> u16 {
+        self.timing.charge(addr, 2);
+        self.timing.did_read = true;
+        self.read_u16(addr)
+    }
+    #[inline]
+    pub(crate) fn cpu_read_u32(&mut self, addr: u32) -> u32 {
+        self.timing.charge(addr, 4);
+        self.timing.did_read = true;
+        self.read_u32(addr)
+    }
+    #[inline]
+    pub(crate) fn cpu_write_u8(&mut self, addr: u32, val: u8) {
+        self.timing.charge(addr, 1);
+        self.write_u8(addr, val)
+    }
+    #[inline]
+    pub(crate) fn cpu_write_u16(&mut self, addr: u32, val: u16) {
+        self.timing.charge(addr, 2);
+        self.write_u16(addr, val)
+    }
+    #[inline]
+    pub(crate) fn cpu_write_u32(&mut self, addr: u32, val: u32) {
+        self.timing.charge(addr, 4);
+        self.write_u32(addr, val)
+    }
+
     // ───────────────────── reads ─────────────────────
 
     pub fn read_u8(&mut self, addr: u32) -> u8 {
@@ -157,7 +396,11 @@ impl Bus {
                     if Self::TIMER_REGS.contains(&addr) {
                         self.flush_timers();
                     }
-                    self.io.read_u8(addr)
+                    match addr {
+                        WAITCNT => self.timing.waitcnt as u8,
+                        a if a == WAITCNT + 1 => (self.timing.waitcnt >> 8) as u8,
+                        _ => self.io.read_u8(addr),
+                    }
                 }
             }
             0x5 => self.palette[(addr as usize) & 0x3FF],
@@ -305,6 +548,15 @@ impl Bus {
                     self.flush_timers();
                     self.io.write_u8(addr, val);
                     self.timer_countdown = self.io.timers.cycles_until_event() as i64;
+                } else if addr == WAITCNT || addr == WAITCNT + 1 {
+                    let w = self.timing.waitcnt;
+                    let w = if addr == WAITCNT {
+                        (w & 0xFF00) | val as u16
+                    } else {
+                        (w & 0x00FF) | ((val as u16) << 8)
+                    };
+                    // Bit 15 (tipo do cartucho) é só leitura.
+                    self.timing.set_waitcnt(w & 0x7FFF);
                 } else {
                     self.io.write_u8(addr, val);
                 }
@@ -502,6 +754,45 @@ fn vram_offset(addr: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waitcnt_define_as_esperas_da_rom() {
+        let mut t = MemTiming::default();
+        // WAITCNT = 0 (boot): WS0 N=4+1, S=2+1; palavra de ROM = N16 + S16.
+        assert_eq!((t.n16[0x8], t.s16[0x8], t.n32[0x8]), (5, 3, 8));
+        // 0x4317 (SDK da Nintendo): WS0 3/1, SRAM 8 esperas, prefetch ligado.
+        t.set_waitcnt(0x4317);
+        assert_eq!(
+            (t.n16[0x8], t.s16[0x8], t.n32[0x8], t.s32[0x8]),
+            (4, 2, 6, 4)
+        );
+        assert_eq!(t.n16[0xE], 9);
+        assert!(t.prefetch);
+        // IWRAM é 1 ciclo; EWRAM 3 por halfword e 6 por palavra.
+        assert_eq!((t.n32[0x3], t.n16[0x2], t.n32[0x2]), (1, 3, 6));
+    }
+
+    #[test]
+    fn acesso_sequencial_e_prefetch() {
+        let mut t = MemTiming::default();
+        t.set_waitcnt(0x4317);
+        t.begin();
+        // LDM de 3 palavras na EWRAM: N + S + S.
+        t.charge(0x0200_0000, 4);
+        t.charge(0x0200_0004, 4);
+        t.charge(0x0200_0008, 4);
+        assert_eq!(t.data, 6 + 6 + 6);
+        // Esses 18 ciclos fora do cartucho encheram o buffer (8 halfwords):
+        // os fetches THUMB sequenciais seguintes custam 1 ciclo.
+        assert_eq!(t.fetch(0x0800_0100, 1), 1);
+        // Sem prefetch, o fetch sequencial custa S16.
+        let mut t = MemTiming::default();
+        t.set_waitcnt(0x0317);
+        t.prefetch_idle(100);
+        assert_eq!(t.fetch(0x0800_0100, 1), 2);
+        // Desvio pra ROM: N + S.
+        assert_eq!(t.refill(0x0800_0000, 1), 6);
+    }
 
     // Endereços dos registradores do canal 0 de DMA.
     const DMA0_SAD: u32 = 0x0400_00B0;

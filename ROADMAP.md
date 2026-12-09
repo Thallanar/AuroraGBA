@@ -340,12 +340,19 @@ Otimizações estruturais do interpretador, medidas em release headless.
 - [X] Refill das FIFOs de som só quando algo muda (perfil de 08/dez): a busca
       rodava a cada instrução (~8-10% do frame). Áudio bit-idêntico;
       Emerald 271 → 298 fps (×5,0) no i5-12400.
-- [ ] **Timing real das instruções** — hoje toda instrução custa 1 ciclo (sem
-      waitstates/WAITCNT, acesso sequencial × não-sequencial, ciclos internos),
-      então o jogo roda ~2-3× mais instruções por frame que no hardware: é o
-      teto atual do fast-forward (~×5). Experimento descartável (custo fixo de
-      2-3 ciclos) deu ×6,7-×7,8. Muda o timing (não é bit-idêntico): revalidar
-      jogos, Shiny Hunter e link.
+- [X] **Timing real das instruções** — antes toda instrução custava 1 ciclo,
+      e o jogo rodava ~280 mil instruções por frame (~3× o hardware). Agora:
+      esperas por região com o WAITCNT (antes descartado), acesso sequencial ×
+      não-sequencial, buffer de prefetch do cartucho, ciclos internos (MUL,
+      shift por registrador, loads) e recarga do pipeline nos desvios. Emerald
+      298 → 468 fps (×7,8), FireRed → 442 fps; ~95 mil instruções/frame com o
+      jogo ainda ~55% ocioso. WAITCNT + prefetch num trailer do save state
+      (estados antigos carregam assumindo 0x4317). Validado headless: caça
+      selvagem no Emerald (Ditto) igual ao `main`. No desktop, o acelerado (FF
+      e caça > 1×) ganhou agenda própria (`pacing::Turbo`): frames por tempo
+      real em todas as atualizações, orçamento proporcional ao monitor — antes
+      rodava N× os frames do Pacer em rajadas (0/N por vsync), travando a tela
+      e desperdiçando CPU em 144 Hz.
 - [ ] JIT (recompilação dinâmica) — só se o profiling provar necessidade depois
       de esgotar o interpretador. Trabalho de semanas; mantido como último recurso.
 
@@ -473,9 +480,8 @@ Otimizações estruturais do interpretador, medidas em release headless.
   timers ciclo-exato; fast-forward por menu no Android; **pacing uniforme no
   desktop** (ritmo pelo monitor + controle de taxa dinâmico no áudio, #74).
 - [~] Fase 10 — Aceleração do core: cache de decode + handlers monomorfizados
-  + refill de FIFO por evento entregues; próximo: **timing real das instruções**
-  (hoje 1 ciclo/instrução, o teto do fast-forward); JIT só se o profiling provar
-  necessidade.
+  + refill de FIFO por evento + **timing real das instruções** (×7,8 headless no
+  Emerald) entregues; JIT só se o profiling provar necessidade.
 - [~] Fase Link — Cabo de link: SIO desconectado → lockstep TCP → **trade Gen 3**
   validada, crate `link` portátil, painel + descoberta LAN (UDP + mDNS) no desktop
   e bindings + painel no Android. Falta link Android↔PC sobre Wi-Fi (latência) e

@@ -263,6 +263,13 @@ const STATE_VERSION: u32 = 1;
 /// Assinatura mágica no início do arquivo ("AuroRA STAte").
 #[cfg(feature = "save-states")]
 const STATE_MAGIC: &[u8; 4] = b"ASTA";
+/// Marca do trailer com o WAITCNT, depois do corpo serializado.
+#[cfg(feature = "save-states")]
+const WAITCNT_TRAILER: &[u8; 4] = b"WCNT";
+/// WAITCNT assumido para estados sem trailer (anteriores ao timing real):
+/// WS0 3/1 com prefetch, o que o SDK da Nintendo grava no boot.
+#[cfg(feature = "save-states")]
+const LEGACY_WAITCNT: u16 = 0x4317;
 
 /// Erros ao carregar um save state.
 #[cfg(feature = "save-states")]
@@ -295,6 +302,11 @@ impl Gba {
         out.push(code_bytes.len() as u8);
         out.extend_from_slice(code_bytes);
         out.extend_from_slice(&body);
+        // Trailer opcional (fora do corpo, pra não mudar o formato): o WAITCNT,
+        // que define as esperas da ROM no timing das instruções.
+        out.extend_from_slice(WAITCNT_TRAILER);
+        out.extend_from_slice(&self.bus.timing.waitcnt.to_le_bytes());
+        out.extend_from_slice(&self.bus.timing.prefetch_state());
         out
     }
 
@@ -332,6 +344,26 @@ impl Gba {
         }
 
         let mut restored: Gba = bincode::deserialize(&bytes[p..])?;
+        // WAITCNT: do trailer, se houver; estados antigos não o têm e assumem o
+        // valor que o SDK da Nintendo configura no boot (o de todos os Pokémon
+        // Gen 3), já que os jogos só o escrevem uma vez.
+        let body_len = bincode::serialized_size(&restored)? as usize;
+        let trailer = bytes.get(p + body_len..).unwrap_or(&[]);
+        match trailer {
+            [m0, m1, m2, m3, lo, hi, pf_count, pf_cycles, ..]
+                if [*m0, *m1, *m2, *m3] == *WAITCNT_TRAILER =>
+            {
+                restored
+                    .bus
+                    .timing
+                    .set_waitcnt(u16::from_le_bytes([*lo, *hi]));
+                restored
+                    .bus
+                    .timing
+                    .set_prefetch_state([*pf_count, *pf_cycles]);
+            }
+            _ => restored.bus.timing.set_waitcnt(LEGACY_WAITCNT),
+        }
         // A ROM e a BIOS foram puladas na serialização (campos `skip`): devolve as
         // vivas pro estado restaurado antes de assumi-lo.
         restored.bus.cartridge.rom = std::mem::take(&mut self.bus.cartridge.rom);
@@ -394,6 +426,21 @@ mod state_tests {
         assert!(!gba.bus.cartridge.rom.is_empty());
         // E a BIOS embutida continua lá (também pulada no estado).
         assert!(!gba.bus.bios.is_empty());
+    }
+
+    #[test]
+    fn waitcnt_vai_no_trailer_e_estado_antigo_assume_o_do_sdk() {
+        let mut gba = gba_with_rom(b"TEST");
+        gba.bus.write_u16(0x0400_0204, 0x0014); // WS0 3/1 sem prefetch
+        let snapshot = gba.save_state();
+        gba.bus.write_u16(0x0400_0204, 0);
+        gba.load_state(&snapshot).unwrap();
+        assert_eq!(gba.bus.read_u16(0x0400_0204), 0x0014);
+
+        // Estado sem trailer (formato anterior ao timing real).
+        let legacy = &snapshot[..snapshot.len() - 8];
+        gba.load_state(legacy).unwrap();
+        assert_eq!(gba.bus.read_u16(0x0400_0204), LEGACY_WAITCNT);
     }
 
     #[test]

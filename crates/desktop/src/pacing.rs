@@ -32,7 +32,7 @@
 //! entra também numa segunda linha, `perdidos`, pra comparar o perfil delas com
 //! o geral e achar o culpado.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Frames por segundo do GBA real (16,78 MHz / 280.896 ciclos por frame).
 pub const GBA_FPS: f64 = 59.7275;
@@ -207,6 +207,72 @@ impl Pacer {
             .contains(&n)
             .then_some(n)
             .filter(|&n| err(n) <= LOCK_ENTER);
+    }
+}
+
+/// Fração do período do monitor que o acelerado pode gastar emulando; o resto
+/// fica pra UI, o upload da textura e o desenho, sem perder o vsync.
+const TURBO_BUDGET_FRACTION: f64 = 0.8;
+/// Limites do orçamento por atualização (s): 12 ms em 60 Hz, ~5,5 ms em 144 Hz.
+const TURBO_BUDGET_MIN: f64 = 0.003;
+const TURBO_BUDGET_MAX: f64 = 0.012;
+/// Atraso máximo acumulado, em atualizações de tela: se a CPU não dá conta do
+/// multiplicador, roda o que der em cada atualização em vez de tentar recuperar
+/// em rajada (que perde vsync e trava a tela).
+const TURBO_MAX_DEBT_UPDATES: f64 = 2.0;
+/// Teto de frames por atualização no "Máximo" (o orçamento de tempo para antes).
+pub const TURBO_MAX_FRAMES: u32 = 200;
+
+/// Agenda do **acelerado** (fast-forward com multiplicador ou máximo, e a caça
+/// acima de 1×). Ao contrário do [`Pacer`], que quantiza em 0/1 frame por vsync
+/// pra cadência perfeita no ritmo normal, aqui os frames devidos vêm do tempo
+/// real (`dt × 59,73 × N`) e se espalham por **todas** as atualizações — rodar
+/// N× os frames do Pacer dava rajadas (N frames numa atualização, 0 nas
+/// seguintes), deixando a CPU ociosa e a tela aos trancos. Cada atualização tem
+/// um orçamento de tempo proporcional ao período do monitor.
+#[derive(Default)]
+pub struct Turbo {
+    last: Option<Instant>,
+    debt: f64,
+}
+
+impl Turbo {
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.debt = 0.0;
+    }
+
+    /// Quantos frames rodar nesta atualização e o orçamento de tempo pra isso.
+    /// `mult = None` é o "Máximo": só o orçamento limita.
+    pub fn plan(
+        &mut self,
+        now: Instant,
+        mult: Option<u32>,
+        display_hz: Option<f64>,
+    ) -> (u32, Duration) {
+        let period = display_hz.map_or(1.0 / 60.0, |hz| 1.0 / hz);
+        let budget = (period * TURBO_BUDGET_FRACTION).clamp(TURBO_BUDGET_MIN, TURBO_BUDGET_MAX);
+        let frames = match mult {
+            None => {
+                self.reset();
+                TURBO_MAX_FRAMES
+            }
+            Some(m) => {
+                let dt = match self.last.replace(now) {
+                    Some(last) => now.duration_since(last).as_secs_f64().min(RESYNC_GAP),
+                    None => period,
+                };
+                let rate = m.max(1) as f64 * GBA_FPS;
+                self.debt = (self.debt + dt * rate).min(rate * period * TURBO_MAX_DEBT_UPDATES);
+                self.debt as u32
+            }
+        };
+        (frames, Duration::from_secs_f64(budget))
+    }
+
+    /// Informa quantos frames de fato rodaram (desconta da dívida).
+    pub fn ran(&mut self, frames: u32) {
+        self.debt = (self.debt - frames as f64).max(0.0);
     }
 }
 
@@ -442,6 +508,36 @@ impl PacingTrace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn turbo_espalha_os_frames_por_todas_as_atualizacoes() {
+        // 4× em 144 Hz: ~1,66 frame por atualização, nunca 0 seguidos de rajada.
+        let mut t = Turbo::default();
+        let start = Instant::now();
+        let period = std::time::Duration::from_secs_f64(1.0 / 144.0);
+        let mut total = 0;
+        for i in 1..=144u32 {
+            let (n, budget) = t.plan(start + period * i, Some(4), Some(144.0));
+            assert!((1..=2).contains(&n), "atualização {i}: {n} frames");
+            assert!(budget < period);
+            t.ran(n);
+            total += n;
+        }
+        assert!((total as f64 - 4.0 * GBA_FPS).abs() <= 2.0, "{total}");
+    }
+
+    #[test]
+    fn turbo_nao_acumula_atraso_quando_a_cpu_nao_da_conta() {
+        let mut t = Turbo::default();
+        let start = Instant::now();
+        let period = std::time::Duration::from_secs_f64(1.0 / 144.0);
+        // 64× mas só 1 frame roda por atualização: a dívida fica limitada.
+        for i in 1..=500u32 {
+            let (n, _) = t.plan(start + period * i, Some(64), Some(144.0));
+            assert!(n as f64 <= 64.0 * GBA_FPS / 144.0 * 2.0 + 1.0);
+            t.ran(1);
+        }
+    }
+
     use super::*;
     use std::time::Duration;
 
