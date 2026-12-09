@@ -113,7 +113,14 @@ impl Gba {
     /// special com destino numa FIFO transferem 4 words (16 amostras) sempre que
     /// a FIFO cai à metade. Origem incrementa, destino é fixo, e o canal repete
     /// (não desabilita).
+    #[inline]
     fn refill_sound_fifos(&mut self) {
+        if !self.bus.sound_dma_check {
+            return;
+        }
+        // Só desliga se nada precisou de refill; senão confere de novo no
+        // próximo passo, como a checagem por instrução fazia.
+        self.bus.sound_dma_check = false;
         for ch in 1..=2usize {
             let c = self.bus.dma.channels[ch];
             if !c.enabled() || c.timing() != crate::dma::Timing::Special {
@@ -135,6 +142,7 @@ impl Gba {
                 src = src.wrapping_add(4);
             }
             self.bus.dma.channels[ch].int_src = src;
+            self.bus.sound_dma_check = true;
         }
     }
 
