@@ -40,6 +40,23 @@ impl Timer {
     pub fn prescaler(self) -> u32 {
         PRESCALER_TABLE[(self.control as usize) & 0b11]
     }
+
+    /// Avança o counter `n` incrementos de uma vez e devolve quantos overflows
+    /// houve. Equivale a `n` vezes "0xFFFF → reload (overflow), senão +1", mas
+    /// em O(1): o catch-up dos timers em batch chegava a centenas de voltas
+    /// (prescaler 1, o timer do Direct Sound).
+    #[inline]
+    fn advance(&mut self, n: u32) -> u32 {
+        let to_first = 0x1_0000 - self.counter as u32;
+        if n < to_first {
+            self.counter += n as u16;
+            return 0;
+        }
+        let rest = n - to_first;
+        let period = 0x1_0000 - self.reload as u32;
+        self.counter = (self.reload as u32 + rest % period) as u16;
+        1 + rest / period
+    }
 }
 
 #[derive(Default)]
@@ -80,30 +97,16 @@ impl Timers {
             }
 
             // Conta os overflows deste timer neste tick (pode ser >1).
-            let mut count = 0u32;
-            if t.cascade() && i > 0 {
+            let count = if t.cascade() && i > 0 {
                 // Timer cascateado: incrementa uma vez por overflow do anterior.
-                for _ in 0..cascade_count {
-                    if t.counter == 0xFFFF {
-                        t.counter = t.reload;
-                        count += 1;
-                    } else {
-                        t.counter = t.counter.wrapping_add(1);
-                    }
-                }
+                t.advance(cascade_count)
             } else {
                 t.cycles = t.cycles.wrapping_add(cycles);
                 let step = t.prescaler();
-                while t.cycles >= step {
-                    t.cycles -= step;
-                    if t.counter == 0xFFFF {
-                        t.counter = t.reload;
-                        count += 1;
-                    } else {
-                        t.counter = t.counter.wrapping_add(1);
-                    }
-                }
-            }
+                let n = t.cycles / step;
+                t.cycles %= step;
+                t.advance(n)
+            };
 
             if count > 0 && t.irq_enable() {
                 irq_pending |= match i {
@@ -198,6 +201,41 @@ impl Timers {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn advance_igual_ao_incremento_um_a_um() {
+        for &(counter, reload) in &[
+            (0u16, 0u16),
+            (0xFFF0, 0xFF00),
+            (0xFFFF, 0xFFFF),
+            (5, 0xFFFE),
+            (0x8000, 0),
+        ] {
+            for n in [0u32, 1, 2, 15, 16, 17, 255, 256, 1000, 70_000, 200_000] {
+                let mut fast = Timer {
+                    counter,
+                    reload,
+                    ..Default::default()
+                };
+                let mut slow = fast;
+                let got = fast.advance(n);
+                let mut want = 0;
+                for _ in 0..n {
+                    if slow.counter == 0xFFFF {
+                        slow.counter = slow.reload;
+                        want += 1;
+                    } else {
+                        slow.counter += 1;
+                    }
+                }
+                assert_eq!(
+                    (got, fast.counter),
+                    (want, slow.counter),
+                    "c={counter:#x} r={reload:#x} n={n}"
+                );
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -220,11 +220,20 @@ fn bcd(v: u8) -> u8 {
 
 /// Data/hora do host como 7 bytes BCD: ano, mês, dia, dia-da-semana, hora,
 /// minuto, segundo (formato do S-3511A, modo 24h).
+///
+/// `AURORAGBA_RTC_FIXED=<segundos unix>` congela o relógio: as réguas de
+/// equivalência (`audiohash`) precisam de execuções reproduzíveis, e os jogos
+/// com RTC (Ruby/Sapphire/Emerald) mudam de comportamento com o horário.
 fn datetime_bcd() -> Vec<u8> {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let secs = std::env::var("AURORAGBA_RTC_FIXED")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0)
+        });
     let days = secs.div_euclid(86_400);
     let tod = secs.rem_euclid(86_400);
     let (h, mi, s) = (
