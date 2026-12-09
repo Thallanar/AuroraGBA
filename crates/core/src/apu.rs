@@ -180,24 +180,33 @@ impl Apu {
     pub fn tick(&mut self, cpu_cycles: u32) {
         // A CPU roda a 4× o clock do APU.
         let total = cpu_cycles + self.cpu_frac;
-        let apu_cycles = total / 4;
+        let mut left = total / 4;
         self.cpu_frac = total % 4;
 
-        for _ in 0..apu_cycles {
-            self.ch1.tick();
-            self.ch2.tick();
-            self.ch3.tick();
-            self.ch4.tick();
+        // Em trechos até o próximo evento (passo do sequencer ou amostra de
+        // saída): nesse intervalo os canais só contam, então cada um avança o
+        // trecho inteiro de uma vez. A ordem dentro do ciclo do evento é a do
+        // laço por ciclo: canais → sequencer → amostra.
+        const SEQ_PERIOD: u32 = APU_CLOCK / 512;
+        while left > 0 {
+            let to_seq = SEQ_PERIOD.saturating_sub(self.seq_cycles).max(1);
+            let to_sample = CYCLES_PER_SAMPLE.saturating_sub(self.sample_cycles).max(1);
+            let k = left.min(to_seq).min(to_sample);
+            self.ch1.tick_n(k);
+            self.ch2.tick_n(k);
+            self.ch3.tick_n(k);
+            self.ch4.tick_n(k);
+            left -= k;
 
             // Frame sequencer a 512 Hz.
-            self.seq_cycles += 1;
-            if self.seq_cycles >= APU_CLOCK / 512 {
+            self.seq_cycles += k;
+            if self.seq_cycles >= SEQ_PERIOD {
                 self.seq_cycles = 0;
                 self.step_sequencer();
             }
 
             // Reamostragem para a saída.
-            self.sample_cycles += 1;
+            self.sample_cycles += k;
             if self.sample_cycles >= CYCLES_PER_SAMPLE {
                 self.sample_cycles = 0;
                 let (l, r) = self.mix();
@@ -397,12 +406,13 @@ impl Square {
         (2048 - (self.freq & 0x7FF)).wrapping_mul(4)
     }
 
-    fn tick(&mut self) {
-        if self.timer == 0 {
-            self.timer = self.period();
-            self.duty_step = (self.duty_step + 1) & 7;
+    /// `n` ciclos de "timer em 0 → recarrega e avança o duty; senão -1".
+    fn tick_n(&mut self, n: u32) {
+        if let Some((steps, timer)) = timer_run(self.timer as u32, self.period() as u32, n) {
+            self.timer = timer as u16;
+            self.duty_step = ((self.duty_step as u32 + steps) & 7) as u8;
         } else {
-            self.timer -= 1;
+            self.timer -= n as u16;
         }
     }
 
@@ -533,12 +543,13 @@ struct Wave {
 }
 
 impl Wave {
-    fn tick(&mut self) {
-        if self.timer == 0 {
-            self.timer = (2048 - (self.freq & 0x7FF)).wrapping_mul(2);
-            self.pos = (self.pos + 1) & 31;
+    fn tick_n(&mut self, n: u32) {
+        let period = (2048 - (self.freq & 0x7FF)).wrapping_mul(2) as u32;
+        if let Some((steps, timer)) = timer_run(self.timer as u32, period, n) {
+            self.timer = timer as u16;
+            self.pos = ((self.pos as u32 + steps) & 31) as u8;
         } else {
-            self.timer -= 1;
+            self.timer -= n as u16;
         }
     }
 
@@ -606,6 +617,21 @@ impl Wave {
     }
 }
 
+/// `n` ciclos do contador dos canais ("em 0 → recarrega com `period` e conta um
+/// passo; senão decrementa") de uma vez. `None` se nenhum passo acontece (o
+/// chamador só subtrai `n`); senão `(passos, valor final do contador)`.
+#[inline]
+fn timer_run(timer: u32, period: u32, n: u32) -> Option<(u32, u32)> {
+    if n <= timer {
+        return None;
+    }
+    // `timer` ciclos até zerar + 1 ciclo em 0 = 1º passo; depois, um passo a
+    // cada `period + 1` ciclos.
+    let rest = n - timer - 1;
+    let cycle = period + 1;
+    Some((1 + rest / cycle, period - rest % cycle))
+}
+
 // ───────────────────────────── Canal de ruído ──────────────────────────────
 
 #[derive(Default)]
@@ -630,16 +656,20 @@ impl Noise {
         }
     }
 
-    fn tick(&mut self) {
-        if self.timer == 0 {
-            self.timer = self.divisor() << self.shift;
+    fn tick_n(&mut self, n: u32) {
+        let Some((steps, timer)) = timer_run(self.timer, self.divisor() << self.shift, n) else {
+            self.timer -= n;
+            return;
+        };
+        self.timer = timer;
+        // O LFSR não tem forma fechada: um passo por recarga (no máximo ~16
+        // por amostra de saída, com o divisor mínimo).
+        for _ in 0..steps {
             let bit = (self.lfsr ^ (self.lfsr >> 1)) & 1;
             self.lfsr = (self.lfsr >> 1) | (bit << 14);
             if self.width7 {
                 self.lfsr = (self.lfsr & !(1 << 6)) | (bit << 6);
             }
-        } else {
-            self.timer -= 1;
         }
     }
 
@@ -712,6 +742,27 @@ impl Noise {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timer_run_igual_ao_laco_por_ciclo() {
+        for timer in [0u32, 1, 3, 7, 100] {
+            for period in [2u32, 4, 8, 4096] {
+                for n in 0..300u32 {
+                    let (mut t, mut steps) = (timer, 0);
+                    for _ in 0..n {
+                        if t == 0 {
+                            t = period;
+                            steps += 1;
+                        } else {
+                            t -= 1;
+                        }
+                    }
+                    let got = timer_run(timer, period, n).unwrap_or((0, timer - n.min(timer)));
+                    assert_eq!(got, (steps, t), "timer={timer} period={period} n={n}");
+                }
+            }
+        }
+    }
+
     use super::*;
 
     /// Liga o master, roteia todos os canais p/ L+R no volume máximo, e devolve
