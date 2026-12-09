@@ -348,7 +348,11 @@ Otimizações estruturais do interpretador, medidas em release headless.
       298 → 468 fps (×7,8), FireRed → 442 fps; ~95 mil instruções/frame com o
       jogo ainda ~55% ocioso. WAITCNT + prefetch num trailer do save state
       (estados antigos carregam assumindo 0x4317). Validado headless: caça
-      selvagem no Emerald (Ditto) igual ao `main`.
+      selvagem no Emerald (Ditto) igual ao `main`. No desktop, o acelerado (FF
+      e caça > 1×) ganhou agenda própria (`pacing::Turbo`): frames por tempo
+      real em todas as atualizações, orçamento proporcional ao monitor — antes
+      rodava N× os frames do Pacer em rajadas (0/N por vsync), travando a tela
+      e desperdiçando CPU em 144 Hz.
 - [ ] JIT (recompilação dinâmica) — só se o profiling provar necessidade depois
       de esgotar o interpretador. Trabalho de semanas; mantido como último recurso.
 

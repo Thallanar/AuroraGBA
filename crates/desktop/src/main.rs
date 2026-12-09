@@ -51,14 +51,9 @@ const SAVE_SLOTS: usize = 8;
 const REWIND_INTERVAL_FRAMES: u64 = 4;
 const REWIND_MAX_SNAPSHOTS: usize = 150;
 
-/// Fast-forward: em vez de um número fixo de frames por update, roda frames até
-/// gastar este orçamento de tempo de parede. Com vsync, cada update tem ~16 ms;
-/// gastar ~12 ms emulando (deixando ~4 ms pra UI) extrai o máximo de throughput
-/// da janela em vez de rodar só uns poucos frames e ficar bloqueado no vsync.
+/// Teto de tempo de emulação por atualização na caça a 1× (o acelerado usa o
+/// orçamento do [`pacing::Turbo`], proporcional ao período do monitor).
 const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(12);
-/// Teto de segurança de frames por update no fast-forward (evita travar a UI se
-/// um frame for muito barato e o orçamento nunca estourar).
-const FAST_FORWARD_MAX_FRAMES: u32 = 200;
 
 /// Por quanto tempo a mensagem de status fica visível.
 const STATUS_DURATION: Duration = Duration::from_secs(3);
@@ -564,6 +559,9 @@ struct AuroraApp {
     link_advertiser: Option<discovery::Advertiser>,
     /// Ritmo do jogo normal: quantos frames rodar em cada atualização de tela.
     pacer: pacing::Pacer,
+    /// Ritmo do acelerado (FF e caça acima de 1×): frames por tempo real,
+    /// espalhados por todas as atualizações.
+    turbo: pacing::Turbo,
     /// Trace de pacing (`AURORAGBA_PACING_TRACE`). `None` = desligado.
     pacing_trace: Option<pacing::PacingTrace>,
     /// Upscale e tamanho do último envio da textura. Numa atualização sem frame
@@ -864,6 +862,7 @@ impl AuroraApp {
             },
             link_advertiser: None,
             pacer: pacing::Pacer::new(),
+            turbo: pacing::Turbo::default(),
             pacing_trace: pacing::PacingTrace::from_env(),
             last_upload: None,
         };
@@ -1349,27 +1348,30 @@ impl AuroraApp {
         // gastar o orçamento de tempo da atualização de tela: nas velocidades
         // altas, rodar tudo de uma vez congelava a janela e parecia um crash.
         let start = Instant::now();
-        let mut left = if self.hunt_speed == hunter_ui::HUNT_MAX {
-            self.pacer.reset();
-            FAST_FORWARD_MAX_FRAMES
+        // 1× segue o Pacer (cadência do monitor); acima disso, o Turbo espalha
+        // os frames por todas as atualizações dentro de um orçamento de tempo.
+        let (want, budget) = if self.hunt_speed <= 1 {
+            self.turbo.reset();
+            (self.pacer.tick(start), FAST_FORWARD_BUDGET)
         } else {
-            self.pacer.tick(start) * self.hunt_speed.max(1)
+            self.pacer.reset();
+            let mult = (self.hunt_speed != hunter_ui::HUNT_MAX).then_some(self.hunt_speed);
+            self.turbo.plan(start, mult, self.pacer.display_hz())
         };
         let mut result = CheckResult::NotReady;
-        while left > 0 {
-            let chunk = left.min(4);
-            result = self
-                .hunter
-                .tick(&mut self.gba, profile, target, chunk, 60 * 60);
+        let mut ran = 0;
+        while ran < want {
+            result = self.hunter.tick(&mut self.gba, profile, target, 1, 60 * 60);
             // Descarta o áudio gerado durante a caça (não toca; evita crescer o buffer).
             self.gba.bus.apu.buffer.clear();
-            left -= chunk;
+            ran += 1;
             if matches!(result, CheckResult::Shiny | CheckResult::PartyFull)
-                || start.elapsed() >= FAST_FORWARD_BUDGET
+                || start.elapsed() >= budget
             {
                 break;
             }
         }
+        self.turbo.ran(ran);
         if result == CheckResult::PartyFull {
             // Presente com o time cheio: ele iria pro PC (invisível pra caça) e o
             // A-mash seguiria até a tela de apelido. Para e explica.
@@ -2428,26 +2430,24 @@ impl AuroraApp {
     /// sem som até gastar o orçamento de tempo desta atualização de tela, sem
     /// ficar preso em "N frames × refresh".
     fn run_fast(&mut self) {
-        if self.ff_mult == 0 {
-            let start = Instant::now();
-            let mut n = 0;
-            loop {
-                self.step_frame(true);
-                n += 1;
-                if n >= FAST_FORWARD_MAX_FRAMES || start.elapsed() >= FAST_FORWARD_BUDGET {
-                    break;
-                }
+        let start = Instant::now();
+        let mult = (self.ff_mult != 0).then_some(self.ff_mult);
+        let (want, budget) = self.turbo.plan(start, mult, self.pacer.display_hz());
+        let mute = mult.is_none() || !self.ff_sound;
+        if let (Some(audio), Some(m)) = (&mut self.audio, mult) {
+            audio.set_speed(m as f64);
+        }
+        let mut ran = 0;
+        while ran < want {
+            self.step_frame(mute);
+            ran += 1;
+            if start.elapsed() >= budget {
+                break;
             }
-            self.pacer.reset();
-            return;
         }
-        let frames = self.pacer.tick(Instant::now()) * self.ff_mult;
-        if let Some(audio) = &mut self.audio {
-            audio.set_speed(self.pacer.speed() * self.ff_mult as f64);
-        }
-        for _ in 0..frames {
-            self.step_frame(!self.ff_sound);
-        }
+        self.turbo.ran(ran);
+        // O ritmo normal recomeça do zero ao soltar o acelerado.
+        self.pacer.reset();
     }
 
     /// Aplica o remapeamento em andamento: Esc cancela; senão grava a primeira
