@@ -313,7 +313,7 @@ class SettingsScreen(private val act: Activity, private val host: Host) {
         if (tag.isEmpty()) t(R.string.language_auto_short) else L10n.OPTIONS.first { it.first == tag }.second
 
     private companion object {
-        const val SOURCE_URL = "https://github.com/Thallanar/GBAEmu"
+        const val SOURCE_URL = "https://github.com/Thallanar/AuroraGBA"
         val THIRD_PARTY = listOf(
             "ScaleFX (Sp00kyFox)" to "MIT",
             "HQx" to "LGPL-2.1",
