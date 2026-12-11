@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-12-08_
+_Última atualização: 2026-12-11_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -291,6 +291,18 @@ fazem sentido.
 - [ ] Temas de UI além do dark (seguindo o accent holográfico/shiny)
 - [ ] Macros / turbo de botão (auto-fire configurável)
 
+**Documentação / vitrine do repositório** (auditoria de 11/dez/2026):
+
+- [X] Repositório renomeado `GBAEmu` → **`AuroraGBA`** no GitHub (links
+      antigos redirecionam); `SOURCE_URL` do desktop/Android e o `repository`
+      do `Cargo.toml` apontando pro nome novo.
+- [X] README reescrito **em inglês** (`README.md`) com versão em português
+      (`README.pt-BR.md`): logo, features reais, arquitetura (Mermaid),
+      resultados do jsmolka, desempenho, compatibilidade e build dos 3 alvos.
+- [ ] Capturas de tela reais (biblioteca, jogo com shader, painel do Hunter,
+      Android em retrato) em `docs/screenshots/` — seção já reservada no README.
+- [ ] Releases com binários (workflow de release no GitHub Actions).
+
 **Já encaminhado em outra fase:**
 
 - [~] Netplay → virou a **Fase Link** (link cable real na LAN, ver abaixo)
@@ -419,6 +431,7 @@ Otimizações estruturais do interpretador, medidas em release headless.
 - **BIOS do GBA:** não pode ser distribuída. Usuário fornece o `gba_bios.bin`, ou implementamos HLE (High-Level Emulation).
 - **ROMs:** sempre fornecidas pelo usuário; nunca distribuir.
 - **Google Play:** emuladores são permitidos desde 2024, mas evitar menções diretas a "Pokémon" nos metadados da store.
+- **Assets redistribuídos:** os vídeos de ajuda do Hunter (`assets/hunter-help/`, ~11 MB) são gravações de gameplay de Pokémon e vão embutidos no binário/APK. Irrelevante pro GitHub, mas revisar antes da Play Store (mesmo risco de marca do Shiny Hunter).
 
 ---
 
