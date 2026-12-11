@@ -10,13 +10,13 @@ description = "Android JNI bindings for AuroraGBA"
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
+# Só o código JNI (cfg android) usa dependências; fora do Android a lib é um
+# stub vazio, que só existe para o `cargo check` do workspace no host.
+[target.'cfg(target_os = "android")'.dependencies]
+log.workspace = true
 auroragba-core = { path = "../core", features = ["save-states"] }
 auroragba-link = { path = "../link" }
 auroragba-shiny = { path = "../shiny" }
 auroragba-scale = { path = "../scale" }
-log.workspace = true
-
-[target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 android_logger = "0.13"
