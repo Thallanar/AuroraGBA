@@ -28,8 +28,9 @@ you, resetting and re-rolling encounters until it finds a shiny, by reading the
 game's RAM directly.
 
 > **Status: beta.** The emulator plays the games it has been tested with from
-> start to finish, but there are no binary releases yet — build from source
-> (see [Building](#building)). The development roadmap lives in
+> start to finish. Beta builds for Windows, Linux and Android are on the
+> [Releases page](https://github.com/Thallanar/AuroraGBA/releases), or you can
+> [build from source](#building). The development roadmap lives in
 > [`ROADMAP.md`](ROADMAP.md) and known bugs in [`BUGS.md`](BUGS.md); both are
 > written in Portuguese.
 
