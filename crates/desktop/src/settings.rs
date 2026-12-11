@@ -62,7 +62,7 @@ pub fn button_label(i: usize) -> &'static str {
     }
 }
 
-const SOURCE_URL: &str = "https://github.com/Thallanar/GBAEmu";
+const SOURCE_URL: &str = "https://github.com/Thallanar/AuroraGBA";
 
 impl AuroraApp {
     /// Desenha as Configurações (se abertas).

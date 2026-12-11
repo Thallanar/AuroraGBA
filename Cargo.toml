@@ -10,11 +10,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.77.2"
+version = "0.77.3"
 edition = "2021"
 authors = ["thallanar <thallanargomes@gmail.com>"]
 license = "GPL-3.0-or-later"
-repository = "https://github.com/thallanar/AuroraGBA"
+repository = "https://github.com/Thallanar/AuroraGBA"
 rust-version = "1.75"
 
 [workspace.dependencies]
