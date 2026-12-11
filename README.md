@@ -33,12 +33,22 @@ game's RAM directly.
 > [`ROADMAP.md`](ROADMAP.md) and known bugs in [`BUGS.md`](BUGS.md); both are
 > written in Portuguese.
 
-<!--
 ## Screenshots
 
-TODO: library grid, game running with a shader, Shiny Hunter panel, Android
-portrait layout. Files go in docs/screenshots/.
--->
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="ROM library with box art" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/golden-sun.png" alt="Golden Sun running"></td>
+    <td><img src="docs/screenshots/kirby.png" alt="Kirby & The Amazing Mirror title screen"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/emerald.png" alt="Pokémon Emerald title screen"></td>
+    <td><img src="docs/screenshots/hunter-panel.png" alt="Shiny Hunter panel next to the game"></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -87,6 +97,13 @@ decrypting the party/enemy data straight from RAM — no screen scraping.
 - Re-seeds the game's RNG on every reset, so each attempt is a fresh roll
   instead of a repeat of the same boot timing.
 - Shows the target's normal and shiny sprites, taken from the ROM itself.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/hunter-starters.gif" alt="Shiny Hunter resetting for a starter in Pokémon Emerald"><br><sub>Soft-resetting for a Hoenn starter</sub></td>
+    <td align="center"><img src="docs/screenshots/hunter-wild.gif" alt="Shiny Hunter running from wild encounters"><br><sub>Wild encounters, fleeing each one</sub></td>
+  </tr>
+</table>
 
 ### Video filters
 - Integer scaling and aspect-ratio lock.

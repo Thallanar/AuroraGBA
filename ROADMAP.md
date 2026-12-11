@@ -299,8 +299,10 @@ fazem sentido.
 - [X] README reescrito **em inglês** (`README.md`) com versão em português
       (`README.pt-BR.md`): logo, features reais, arquitetura (Mermaid),
       resultados do jsmolka, desempenho, compatibilidade e build dos 3 alvos.
-- [ ] Capturas de tela reais (biblioteca, jogo com shader, painel do Hunter,
-      Android em retrato) em `docs/screenshots/` — seção já reservada no README.
+- [X] Capturas de tela reais do desktop (biblioteca, jogos, painel do Hunter)
+      + GIFs do Hunter (convertidos dos vídeos de ajuda) em `docs/screenshots/`.
+- [ ] Regravar os GIFs/vídeos do Hunter com a UI nova (os atuais são da UI
+      antiga, pré-redesign) e adicionar prints do Android.
 - [ ] Releases com binários (workflow de release no GitHub Actions).
 
 **Já encaminhado em outra fase:**

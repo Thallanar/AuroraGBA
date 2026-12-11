@@ -32,12 +32,22 @@ lendo a RAM do jogo diretamente.
 > (veja [Compilação](#compilação)). O roadmap de desenvolvimento está em
 > [`ROADMAP.md`](ROADMAP.md) e os bugs conhecidos em [`BUGS.md`](BUGS.md).
 
-<!--
 ## Capturas de tela
 
-TODO: biblioteca, jogo rodando com shader, painel do Shiny Hunter, Android em
-retrato. Arquivos em docs/screenshots/.
--->
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="Biblioteca de ROMs com capas" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/golden-sun.png" alt="Golden Sun rodando"></td>
+    <td><img src="docs/screenshots/kirby.png" alt="Tela de título de Kirby & The Amazing Mirror"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/emerald.png" alt="Tela de título de Pokémon Emerald"></td>
+    <td><img src="docs/screenshots/hunter-panel.png" alt="Painel do Shiny Hunter ao lado do jogo"></td>
+  </tr>
+</table>
 
 ## Funcionalidades
 
@@ -88,6 +98,13 @@ imagem da tela.
 - Re-semeia o RNG do jogo a cada reset, então cada tentativa é um sorteio novo
   em vez de repetir o mesmo timing de boot.
 - Mostra os sprites normal e shiny do alvo, extraídos da própria ROM.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/hunter-starters.gif" alt="Shiny Hunter resetando por um inicial no Pokémon Emerald"><br><sub>Soft reset por um inicial de Hoenn</sub></td>
+    <td align="center"><img src="docs/screenshots/hunter-wild.gif" alt="Shiny Hunter fugindo de encontros selvagens"><br><sub>Encontros selvagens, fugindo de cada um</sub></td>
+  </tr>
+</table>
 
 ### Filtros de vídeo
 - Escala inteira e trava de proporção.
