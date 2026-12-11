@@ -28,8 +28,9 @@ Pokémon da Gen 3 por você, resetando e re-rolando encontros até achar um shin
 lendo a RAM do jogo diretamente.
 
 > **Status: beta.** O emulador roda do início ao fim os jogos com que foi
-> testado, mas ainda não há binários publicados — compile a partir do código
-> (veja [Compilação](#compilação)). O roadmap de desenvolvimento está em
+> testado. Builds beta para Windows, Linux e Android estão na
+> [página de Releases](https://github.com/Thallanar/AuroraGBA/releases), ou
+> [compile a partir do código](#compilação). O roadmap de desenvolvimento está em
 > [`ROADMAP.md`](ROADMAP.md) e os bugs conhecidos em [`BUGS.md`](BUGS.md).
 
 ## Capturas de tela

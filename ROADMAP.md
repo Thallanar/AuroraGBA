@@ -303,7 +303,12 @@ fazem sentido.
       + GIFs do Hunter (convertidos dos vídeos de ajuda) em `docs/screenshots/`.
 - [ ] Regravar os GIFs/vídeos do Hunter com a UI nova (os atuais são da UI
       antiga, pré-redesign) e adicionar prints do Android.
-- [ ] Releases com binários (workflow de release no GitHub Actions).
+- [X] Primeiro pré-release beta com binários: **v0.77.3** (11/dez), gerado à mão
+      — Linux num container Ubuntu 20.04 (glibc ≥ 2.30; o build local exige
+      2.43), `.exe` MinGW e APK assinado com a chave de debug local.
+- [ ] Workflow de release no GitHub Actions (tag → binários). Pré-requisito do
+      APK: keystore de release como secret — no CI a chave de debug muda a
+      cada execução e um APK não atualizaria por cima do anterior.
 
 **Já encaminhado em outra fase:**
 
