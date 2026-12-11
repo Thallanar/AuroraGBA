@@ -26,7 +26,6 @@ auroragba-scale = { path = "../scale" }
 
 log.workspace = true
 env_logger.workspace = true
-anyhow.workspace = true
 
 eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
