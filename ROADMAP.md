@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-12-11_
+_Última atualização: 2026-12-12_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -195,14 +195,16 @@ auroragba/
       gravados: iniciais RSE, iniciais FRLG e selvagens. **Faltam vídeos** de
       presentes, fósseis, lendários, Groudon/Kyogre e pesca (hoje só texto).
 - [X] Método: random encounters selvagem (`HuntMethod::WildSpin`) — sem reset.
-      O boneco fica na mesma moita e o Hunter cicla as 4 direções (cada uma
-      segurada o bastante pra virar **passo**, não só rotação; mudar a direção
-      encarada já dispara o sorteio de encontro). Quando um selvagem carrega no
+      O boneco fica na mesma moita e o Hunter cicla as 4 direções com toques
+      de 1 frame (só **giro**, sem passo; mudar a direção encarada já dispara o
+      sorteio de encontro). Quando um selvagem carrega no
       `gEnemyParty`, checa o shiny. **Marco 2** (fuga encadeada, jun/2026):
       não-shiny ⇒ foge e volta a girar. Desde o #75 a fuga confirma CORRER em
       malha fechada (`action_cursor` = `gActionSelectionCursor`, achado
       empiricamente em Emerald/FireRed/Ruby) — às cegas ela às vezes abria a bag
-      e travava. Disponível nos cinco jogos (R/S desde o #76).
+      e travava. Disponível nos cinco jogos (R/S desde o #76). Na 0.77.6 o
+      giro passou a ler o `facingDirection` do jogador e nunca toca a direção
+      encarada (esse toque virava passo e ele saía andando em quadrado).
 - [X] Método: presente estático (`HuntMethod::StaticGift`) — presentes dados por
       script onde pegar roda `CreateMon(Random())`, então soft-reset re-rola o
       PID. Diferença-chave: o presente cai no **primeiro slot livre** de

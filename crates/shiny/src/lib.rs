@@ -405,6 +405,18 @@ const WILD_TURN_FRAMES: u32 = WILD_TAP_FRAMES + WILD_GAP_FRAMES;
 /// curtos, é giro puro — o personagem nunca sai do tile da grama.
 const WILD_DIRS: [Button; 4] = [Button::Right, Button::Up, Button::Left, Button::Down];
 
+/// Valor de `facingDirection` (ver [`GameProfile::player_facing`]) que a
+/// direção do D-pad produz: 1 ▼, 2 ▲, 3 ◄, 4 ►.
+fn facing_of(dir: Button) -> u8 {
+    match dir {
+        Button::Down => 1,
+        Button::Up => 2,
+        Button::Left => 3,
+        Button::Right => 4,
+        _ => 0,
+    }
+}
+
 /// Inputs da fuga (Marco 2), em ciclo: **B** (sai de um eventual submenu / avança
 /// texto) → **▼ ►** (leva o cursor pro CORRER, canto inferior-direito) → **A**
 /// (confirma CORRER / avança texto). O B antes do A é o seguro: se um A errado
@@ -887,7 +899,7 @@ impl Hunter {
                         }
                         self.seed_injected = true;
                     }
-                    self.drive_spin(gba);
+                    self.drive_spin(gba, profile);
                     gba.run_frame();
                     self.spin_frames += 1;
                 }
@@ -912,10 +924,23 @@ impl Hunter {
     /// passo, então ele fica no mesmo tile da grama — e cada giro já conta pro
     /// sorteio de encontro. Dirigido por `spin_frames` (persistente). As demais
     /// direções ficam soltas.
-    fn drive_spin(&self, gba: &mut Gba) {
-        let idx = (self.spin_frames / WILD_TURN_FRAMES) as usize % WILD_DIRS.len();
+    ///
+    /// Com `player_facing` mapeado, se a vez é da direção que o personagem já
+    /// encara, toca a próxima do ciclo: tocar a direção encarada dá um **passo**,
+    /// e como o passo (16 frames) é múltiplo da janela do giro, os toques seguintes
+    /// caem sempre no fim do passo e o mantêm andando em quadrado pela grama.
+    fn drive_spin(&self, gba: &mut Gba, profile: &GameProfile) {
+        let mut idx = (self.spin_frames / WILD_TURN_FRAMES) as usize % WILD_DIRS.len();
         let phase = self.spin_frames % WILD_TURN_FRAMES;
         let tapping = phase < WILD_TAP_FRAMES;
+        if tapping {
+            if let Some(addr) = profile.player_facing {
+                let facing = gba.bus.read_u8(addr) & 0x0F;
+                if facing_of(WILD_DIRS[idx]) == facing {
+                    idx = (idx + 1) % WILD_DIRS.len();
+                }
+            }
+        }
         let active = WILD_DIRS[idx];
         for b in WILD_DIRS {
             gba.bus.io.joypad.set_button(b, tapping && b == active);
@@ -1043,6 +1068,7 @@ mod tests {
             coins: None,
             quest_log: Some(0x0203_1DD8),
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1089,6 +1115,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1151,6 +1178,7 @@ mod tests {
             }),
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1207,6 +1235,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1353,6 +1382,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1448,6 +1478,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1493,6 +1524,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1576,6 +1608,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1632,6 +1665,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: Some(SavedPartyCount::Ptr(0x0300_0100, 0x34)),
+            player_facing: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1677,6 +1711,7 @@ mod tests {
             coins: None,
             quest_log: None,
             saved_party_count: None,
+            player_facing: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1814,13 +1849,17 @@ mod tests {
     fn wild_drive_spin_cycles_one_direction_per_turn() {
         let mut gba = Gba::new();
         let mut h = Hunter::new();
+        let profile = GameProfile {
+            player_facing: None,
+            ..*games::detect("BPEE").unwrap()
+        };
         let pressed =
             |gba: &Gba, b: Button| (gba.bus.io.joypad.keyinput() & (1 << (b as u16))) == 0;
 
         for (turn, &dir) in WILD_DIRS.iter().enumerate() {
             // Início da janela (tap): só `dir` pressionada.
             h.spin_frames = turn as u32 * WILD_TURN_FRAMES;
-            h.drive_spin(&mut gba);
+            h.drive_spin(&mut gba, &profile);
             for b in WILD_DIRS {
                 assert_eq!(
                     pressed(&gba, b),
@@ -1832,7 +1871,7 @@ mod tests {
 
             // Respiro: D-pad todo solto.
             h.spin_frames = turn as u32 * WILD_TURN_FRAMES + WILD_TAP_FRAMES;
-            h.drive_spin(&mut gba);
+            h.drive_spin(&mut gba, &profile);
             for b in WILD_DIRS {
                 assert!(
                     !pressed(&gba, b),
@@ -1843,7 +1882,7 @@ mod tests {
 
         // 5ª janela → volta pra direita (ciclo reinicia).
         h.spin_frames = WILD_DIRS.len() as u32 * WILD_TURN_FRAMES;
-        h.drive_spin(&mut gba);
+        h.drive_spin(&mut gba, &profile);
         assert!(
             pressed(&gba, Button::Right),
             "o ciclo deveria reiniciar na direita"
@@ -1856,6 +1895,10 @@ mod tests {
     fn wild_resume_spin_advances_to_next_direction() {
         let mut gba = Gba::new();
         let mut h = Hunter::new();
+        let profile = GameProfile {
+            player_facing: None,
+            ..*games::detect("BPEE").unwrap()
+        };
         let pressed =
             |gba: &Gba, b: Button| (gba.bus.io.joypad.keyinput() & (1 << (b as u16))) == 0;
 
@@ -1865,12 +1908,45 @@ mod tests {
         // Avançou pro início da janela da 2ª direção (▲, idx 1).
         assert_eq!(h.spin_frames, WILD_TURN_FRAMES);
         assert_eq!(h.wild_phase, WildPhase::Spinning);
-        h.drive_spin(&mut gba);
+        h.drive_spin(&mut gba, &profile);
         assert!(pressed(&gba, Button::Up), "1º tap pós-fuga deveria ser ▲");
         assert!(
             !pressed(&gba, Button::Right),
             "não deveria repetir a direção encarada (►)"
         );
+    }
+
+    /// Com `player_facing` mapeado, o giro nunca toca a direção que o personagem
+    /// já encara (esse toque vira passo e ele sai andando em quadrado): pula pra
+    /// próxima do ciclo. Repro do bug: fuga terminava encarando ▲ e o 1º toque
+    /// pós-fuga era ▲.
+    #[test]
+    fn wild_drive_spin_skips_the_facing_direction() {
+        let mut gba = Gba::new();
+        let mut h = Hunter::new();
+        let profile = *games::detect("BPEE").unwrap();
+        let addr = profile.player_facing.expect("Emerald tem player_facing");
+        let pressed =
+            |gba: &Gba, b: Button| (gba.bus.io.joypad.keyinput() & (1 << (b as u16))) == 0;
+
+        for (turn, &dir) in WILD_DIRS.iter().enumerate() {
+            let next = WILD_DIRS[(turn + 1) % WILD_DIRS.len()];
+            h.spin_frames = turn as u32 * WILD_TURN_FRAMES;
+
+            // Encarando a direção da vez (nibble alto = movementDirection, ignorado).
+            gba.bus.write_u8(addr, 0x10 | facing_of(dir));
+            h.drive_spin(&mut gba, &profile);
+            assert!(
+                !pressed(&gba, dir),
+                "giro {turn}: tocou a direção encarada {dir:?}"
+            );
+            assert!(pressed(&gba, next), "giro {turn}: deveria tocar {next:?}");
+
+            // Encarando outra direção: segue o ciclo normal.
+            gba.bus.write_u8(addr, facing_of(next) * 0x11);
+            h.drive_spin(&mut gba, &profile);
+            assert!(pressed(&gba, dir), "giro {turn}: deveria tocar {dir:?}");
+        }
     }
 
     /// `drive_flee` às cegas (cursor não mapeado) cicla [`FLEE_INPUTS`]

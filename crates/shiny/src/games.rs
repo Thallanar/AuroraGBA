@@ -272,6 +272,13 @@ pub struct GameProfile {
     /// aparecer no time. `None` = não mapeado (a caça supõe que o time do save
     /// não está vazio).
     pub saved_party_count: Option<SavedPartyCount>,
+    /// Byte da direção que o jogador encara: `facingDirection` (nibble baixo;
+    /// 1 ▼, 2 ▲, 3 ◄, 4 ►) do `ObjectEvent` do jogador (slot 0 de
+    /// `gObjectEvents`, campo em +0x18). A caça de selvagem nunca toca a direção
+    /// encarada: esse toque vira um **passo**, e os toques seguintes caem no fim
+    /// de cada passo e o mantêm andando. `None` = não mapeado (o giro adivinha a
+    /// direção pela ordem do ciclo).
+    pub player_facing: Option<u32>,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -318,6 +325,8 @@ const EMERALD: GameProfile = GameProfile {
     quest_log: None,
     // pokeemerald: gSaveBlock1Ptr; playerPartyCount em +0x234 (depois do mapView).
     saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5D8C, 0x234)),
+    // pokeemerald: gObjectEvents 0x02037350 + 0x18; conferido girando no save.
+    player_facing: Some(0x0203_7368),
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -561,6 +570,8 @@ const RUBY: GameProfile = GameProfile {
     quest_log: None,
     // pokeruby: gSaveBlock1 fixo em 0x02025734; playerPartyCount em +0x234.
     saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
+    // pokeruby: gMapObjects 0x030048A0 + 0x18; conferido girando no save.
+    player_facing: Some(0x0300_48B8),
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -593,6 +604,8 @@ const SAPPHIRE: GameProfile = GameProfile {
     coins: None,
     quest_log: None,
     saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
+    // Igual ao Ruby (conferido no Sapphire rev 2).
+    player_facing: Some(0x0300_48B8),
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -826,6 +839,8 @@ const FIRERED: GameProfile = GameProfile {
     quest_log: Some(0x0203_1DD8),
     // pokefirered: gSaveBlock1Ptr; playerPartyCount em +0x34 (sem mapView).
     saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5008, 0x34)),
+    // pokefirered: gObjectEvents 0x02036E38 + 0x18; conferido no FR e no LG.
+    player_facing: Some(0x0203_6E50),
     targets: FIRERED_TARGETS,
 };
 
