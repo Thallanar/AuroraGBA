@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-12-08_
+> _Última atualização: 2026-12-12_
 
 ## Abertos
 
@@ -17,6 +17,16 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Caça selvagem saía andando em quadrado** (WildSpin) — PR da 0.77.6. Depois
+  de uma fuga, o 1º toque às vezes era a direção que o personagem já
+  encarava: o giro adivinhava essa direção pela ordem do ciclo, e os toques
+  seguem durante a transição pra batalha, então o palpite errava ~1 em 4.
+  Tocar a direção encarada dá um passo, e como o passo (16 frames) é múltiplo
+  da janela do giro (4), os toques seguintes caíam sempre no fim do passo:
+  ele andava ►▲◄▼ pela grama até um toque escapar. Agora o perfil tem o
+  `facingDirection` do jogador (`player_facing`, conferido em E/R/S/FR/LG) e o
+  giro nunca toca a direção encarada. Repro sem interface no Emerald: andava
+  na 3ª tentativa; com o fix, 30 tentativas sem sair do tile.
 - **Velocidade da caça não acelerava** (desktop, Shiny Hunter) — #96. A caça
   rodava N frames por atualização de tela; com a janela a 144 Hz (#94) o "1×"
   já dava ~144 fps e a Máxima (limitada pela CPU, ~170 fps) quase não se
