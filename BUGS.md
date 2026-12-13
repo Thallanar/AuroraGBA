@@ -17,6 +17,13 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Fast-forward do Android voltava pra 1× sozinho** (switch ligado) — PR da
+  0.78.2. O orçamento de tempo do FF (#92) estima o custo de um frame extra só
+  quando um extra roda. Um frame lento isolado (aquecimento, GC) deixava a
+  estimativa acima do orçamento; aí nenhum extra rodava e ela nunca mais era
+  medida, então o FF morria depois de ~1 min. A caça não sentia (outro
+  caminho). Agora, barrada, a estimativa decai até um extra caber e ser
+  medido de novo.
 - **Linha "amassando" a imagem ao rolar na vertical** (core, todas as
   plataformas) — PR da 0.77.7. O `run_frame` rodava 280896 ciclos soltos e
   descartava a sobra da última instrução; desde o timing real das instruções

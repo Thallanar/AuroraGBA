@@ -155,6 +155,9 @@ class MainActivity : Activity(), Host {
         // Orçamento de CPU por draw no fast-forward (emulação + upscale). Fica
         // abaixo dos 16,7 ms do vsync pra sobrar pro upload/draw GL e o swap.
         const val FF_BUDGET_NANOS = 13_000_000L
+        // Com o orçamento barrando todos os extras, a estimativa do custo de um
+        // extra cai 1/N por draw (~0,4 s pra cair à metade) até ele voltar a caber.
+        const val FF_PROBE_DECAY = 32L
         // Slots de save state em disco (`<code>.ss1`..`.ss8`), igual ao desktop.
         const val SAVE_SLOTS = 8
         val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
@@ -2237,6 +2240,13 @@ class MainActivity : Activity(), Host {
                         skipCostNanos = ema(skipCostNanos, System.nanoTime() - t0)
                         ran++
                     }
+                    // A estimativa só é medida quando um extra roda. Um frame lento
+                    // isolado (GC, aquecimento) podia deixá-la acima do orçamento e
+                    // aí nenhum extra rodava mais: o FF ficava em 1× pra sempre com
+                    // o switch ligado. Barrado, ela decai até um extra caber de novo
+                    // e ser medido — se o aparelho segue lento, a medida recua.
+                    if (speed > 1 && ran == 0) skipCostNanos -= skipCostNanos / FF_PROBE_DECAY
+
                     val t0 = System.nanoTime()
                     buf.clear()
                     NativeBridge.renderFrame(handle, buf)
