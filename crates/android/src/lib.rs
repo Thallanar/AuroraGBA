@@ -816,8 +816,9 @@ mod android_impl {
 
     /// Roda um lote de `batch` frames da caça. Devolve [`HUNT_CONTINUE`] (segue),
     /// [`HUNT_SHINY`] (achou: a caça para sozinha e o controle volta pro jogador
-    /// ver a batalha) ou [`HUNT_PARTY_FULL`] (presente com o time cheio: a caça
-    /// para e a UI pede pra liberar um slot). O áudio gerado é descartado.
+    /// ver a batalha), [`HUNT_PARTY_FULL`] (presente com o time cheio: a caça
+    /// para e a UI pede pra liberar um slot), [`HUNT_NOT_ENOUGH_COINS`] ou
+    /// [`HUNT_CANNOT_FISH`] (a vara não lança). O áudio gerado é descartado.
     ///
     /// # Safety
     /// `handle` válido.
@@ -861,6 +862,10 @@ mod android_impl {
                 emu.hunting = false;
                 HUNT_NOT_ENOUGH_COINS
             }
+            CheckResult::CannotFish => {
+                emu.hunting = false;
+                HUNT_CANNOT_FISH
+            }
             CheckResult::NotReady | CheckResult::NotShiny => HUNT_CONTINUE,
         }
     }
@@ -870,6 +875,7 @@ mod android_impl {
     const HUNT_SHINY: jint = 1;
     const HUNT_PARTY_FULL: jint = 2;
     const HUNT_NOT_ENOUGH_COINS: jint = 3;
+    const HUNT_CANNOT_FISH: jint = 4;
 
     /// Número de tentativas (resets) da caça atual.
     ///

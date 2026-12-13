@@ -272,10 +272,45 @@ pub fn help_for(profile: &GameProfile, target: &TargetDef, lang: Lang) -> Help {
             .to_string(),
             Some(HelpVideo::Wild),
         ),
+        HuntMethod::Fishing => (
+            lang.pick(["Pesca", "Fishing", "Pesca"]),
+            lang.pick([
+                "1. Registre uma vara no SELECT (Bolsa → Itens-chave → vara → REGISTRAR).\n\
+                 2. Pare de frente para a água, olhando para ela.\n\
+                 3. Escolha \"Pesca\" em \"Alvo\" e clique em ▶ Iniciar caça.\n\n\
+                 O Hunter lança a vara, espera a fisgada sem apertar nada durante os \"...\" \
+                 e puxa na hora certa. Confere cada Pokémon que morde, foge dos que não são \
+                 shiny (opção CORRER) e lança de novo. Ele para no primeiro shiny, de \
+                 qualquer espécie.\n\n\
+                 Aqui não há reinício: não precisa salvar antes. Deixe o primeiro do time \
+                 saudável e mais rápido que os peixes (senão a fuga falha) e evite usar Repel.",
+                "1. Register a rod on SELECT (Bag → Key Items → rod → REGISTER).\n\
+                 2. Stand facing the water.\n\
+                 3. Pick \"Fishing\" as the target and start the hunt.\n\n\
+                 The Hunter casts the rod, waits for the bite without pressing anything during \
+                 the \"...\" and reels in at the right moment. It checks every Pokémon that \
+                 bites, runs from the ones that aren't shiny (RUN option) and casts again. It \
+                 stops at the first shiny, of any species.\n\n\
+                 There's no reset here: no need to save first. Keep your lead Pokémon healthy \
+                 and faster than the fish (or running fails), and avoid using Repel.",
+                "1. Registra una caña en SELECT (Mochila → Objetos clave → caña → REGISTRAR).\n\
+                 2. Ponte frente al agua, mirándola.\n\
+                 3. Elige \"Pesca\" como objetivo e inicia la caza.\n\n\
+                 El Hunter lanza la caña, espera a que piquen sin pulsar nada durante los \
+                 \"...\" y tira en el momento justo. Comprueba cada Pokémon que pica, huye de \
+                 los que no son shiny (opción HUIR) y vuelve a lanzar. Se detiene en el primer \
+                 shiny, de cualquier especie.\n\n\
+                 Aquí no hay reinicio: no hace falta guardar antes. Deja al primero del equipo \
+                 sano y más rápido que los peces (si no, la huida falla) y evita usar \
+                 Repelente.",
+            ])
+            .to_string(),
+            None,
+        ),
     };
 
     let mut body = steps;
-    if target.method != HuntMethod::WildSpin {
+    if !matches!(target.method, HuntMethod::WildSpin | HuntMethod::Fishing) {
         body.push_str("\n\n");
         body.push_str(lang.pick(SAVE_NOTE));
     }

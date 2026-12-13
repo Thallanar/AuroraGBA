@@ -255,6 +255,10 @@ pub enum CheckResult {
     /// Prêmio do cassino sem moedas suficientes: o jogo recusa a troca e nenhum
     /// Pokémon chega, então a caça entraria em loop. Ela para e avisa.
     NotEnoughCoins,
+    /// Pesca: o SELECT não lança a vara (vara não registrada, personagem não
+    /// está de frente pra água ou há uma mensagem aberta), ou a `Task_Fishing`
+    /// não foi achada na ROM. A caça para e explica o preparo.
+    CannotFish,
 }
 
 /// Driver da caça. Mantém o estado entre tentativas para a UI exibir.
@@ -307,7 +311,90 @@ pub struct Hunter {
     prize_tap: Option<u32>,
     /// Frame (da tentativa) em que a retrospectiva do FR/LG começou.
     recap_seen: Option<u32>,
+    /// Pesca: endereço da `Task_Fishing` (thumb), procurado na ROM uma vez por
+    /// caça. `None` = ainda não procurado; `Some(None)` = não achado.
+    fish_func: Option<Option<u32>>,
+    /// Pesca: o peixe fisgou (passo "on the hook"/"start encounter" visto) e a
+    /// caça espera a batalha — a task some antes da transição e um SELECT
+    /// nesse meio relançaria a vara.
+    fish_hooked: bool,
+    /// Pesca: frames no overworld sem a task de pesca (dirige o lançamento).
+    fish_idle: u32,
+    /// Pesca: SELECTs seguidos que não abriram a pesca.
+    fish_misses: u32,
+    /// Pesca: o A foi tocado no frame anterior (o jogo só aceita uma borda).
+    fish_a_last: bool,
 }
+
+// ─────────────────────────────── Pesca ───────────────────────────────────
+
+/// Código da `Task_Fishing` (`while (sFishingStateFuncs[tStep](task));`) — o
+/// mesmo byte a byte nos cinco jogos e revisões conferidos (E, FR/LG rev 1, R/S
+/// rev 2). Os bytes `0x1E..0x22` são o `bl` pro `_call_via_r1`, relativo, então
+/// não entram na comparação. Depois do código vem o literal pool: a tabela de
+/// estados em `+0x30` e o `gTasks` do jogo em `+0x34`, que confirma o achado.
+const FISHING_TASK_CODE: [u8; 0x30] = [
+    0x30, 0xB5, 0x00, 0x06, 0x00, 0x0E, 0x0A, 0x4D, 0x0A, 0x4A, 0x81, 0x00, 0x09, 0x18, 0xC9, 0x00,
+    0x8C, 0x18, 0x08, 0x21, 0x60, 0x5E, 0x80, 0x00, 0x40, 0x19, 0x01, 0x68, 0x20, 0x1C, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x06, 0x00, 0x28, 0xF4, 0xD1, 0x30, 0xBC, 0x01, 0xBC, 0x00, 0x47, 0x00, 0x00,
+];
+/// Trecho do [`FISHING_TASK_CODE`] que é o `bl` (ignorado na comparação).
+const FISHING_TASK_BL: std::ops::Range<usize> = 0x1E..0x22;
+
+/// Procura a `Task_Fishing` na ROM e devolve o endereço dela como aparece em
+/// `gTasks[i].func` (thumb, bit 0 ligado). Exige o `gTasks` do perfil no literal
+/// pool, então um trecho parecido de outra função não passa.
+pub fn find_fishing_task(rom: &[u8], tasks: u32) -> Option<u32> {
+    let pool = tasks.to_le_bytes();
+    (0..rom.len().saturating_sub(0x38))
+        .step_by(4)
+        .find(|&o| {
+            rom[o..o + 0x30]
+                .iter()
+                .zip(FISHING_TASK_CODE)
+                .enumerate()
+                .all(|(i, (&b, c))| FISHING_TASK_BL.contains(&i) || b == c)
+                && rom[o + 0x34..o + 0x38] == pool
+        })
+        .map(|o| 0x0800_0001 + o as u32)
+}
+
+/// Tamanho de uma `Task` em `gTasks`.
+const TASK_SIZE: u32 = 40;
+/// Quantas tasks cabem em `gTasks`.
+const TASK_COUNT: u32 = 16;
+
+/// Passo atual (`tStep` = `data[0]`) da task de pesca ativa, se houver.
+fn fishing_step(gba: &mut Gba, tasks: u32, func: u32) -> Option<u16> {
+    (0..TASK_COUNT).find_map(|i| {
+        let task = tasks + i * TASK_SIZE;
+        let active = gba.bus.read_u8(task + 4) != 0 && gba.bus.read_u32(task) == func;
+        active.then(|| gba.bus.read_u16(task + 8))
+    })
+}
+
+/// Passos da `Task_Fishing` (enum do decomp, igual nos cinco jogos). Nos "..."
+/// (`SHOW_DOTS`) um A espanta o peixe; em `WAIT_FOR_A` o A tem que sair na hora
+/// (a janela é de poucos frames).
+const FISH_WAIT_FOR_A: u16 = 7;
+/// "Um Pokémon fisgou!" — daqui o encontro sai sozinho depois do texto.
+const FISH_MON_ON_HOOK: u16 = 9;
+/// Primeiro passo com texto esperando A (fisgou, ou "nem uma beliscada", "ele
+/// fugiu", "nada aqui"). Do 9 ao último, o A só avança o texto.
+const FISH_TEXT_FIRST: u16 = FISH_MON_ON_HOOK;
+/// Último passo da task (`END_NO_MON`).
+const FISH_TEXT_LAST: u16 = 15;
+/// Ritmo dos toques de A nos textos da pesca (1 frame a cada N).
+const FISH_TEXT_TAP_EVERY: u32 = 8;
+/// Frames de folga no overworld antes de (re)lançar a vara, e o intervalo entre
+/// tentativas de lançamento. A task nasce 1 frame depois do SELECT.
+const FISH_CAST_DELAY: u32 = 10;
+const FISH_CAST_RETRY: u32 = 90;
+/// SELECTs seguidos sem a pesca abrir até a caça desistir (vara não registrada,
+/// longe da água, mensagem aberta).
+const FISH_MAX_MISSES: u32 = 4;
+/// Teto de espera pela batalha depois da fisgada (no Emerald, ~160 frames).
+const FISH_HOOK_TIMEOUT: u32 = 600;
 
 /// Frame (contado desde o reset) em que injetamos a seed do RNG do jogo. Tem que
 /// cair *depois* de o jogo inicializar `gRngValue` no boot e *antes* de o PID do
@@ -437,10 +524,12 @@ const FLEE_GAP_FRAMES: u32 = 4;
 /// Janela total por passo da fuga (tap + respiro).
 const FLEE_STEP_FRAMES: u32 = FLEE_TAP_FRAMES + FLEE_GAP_FRAMES;
 
-/// Todos os botões que a caça de selvagem dirige (pra soltar de uma vez).
-const WILD_ALL_BUTTONS: [Button; 6] = [
+/// Todos os botões que a caça de selvagem e a de pesca dirigem (pra soltar de
+/// uma vez).
+const WILD_ALL_BUTTONS: [Button; 7] = [
     Button::A,
     Button::B,
+    Button::Select,
     Button::Up,
     Button::Down,
     Button::Left,
@@ -488,6 +577,11 @@ impl Hunter {
             gift_baseline: None,
             prize_tap: None,
             recap_seen: None,
+            fish_func: None,
+            fish_hooked: false,
+            fish_idle: 0,
+            fish_misses: 0,
+            fish_a_last: false,
         };
         // Sorteia a seed da 1ª tentativa já no boot (a 1ª caça não passa por
         // soft_reset antes do primeiro encontro).
@@ -800,7 +894,7 @@ impl Hunter {
         if self.found {
             return CheckResult::Shiny;
         }
-        if target.method == HuntMethod::WildSpin {
+        if matches!(target.method, HuntMethod::WildSpin | HuntMethod::Fishing) {
             return self.wild_tick(gba, profile, target, batch);
         }
 
@@ -899,7 +993,14 @@ impl Hunter {
                         }
                         self.seed_injected = true;
                     }
-                    self.drive_spin(gba, profile);
+                    if target.method == HuntMethod::Fishing {
+                        if let Some(stop) = self.drive_fish(gba, profile) {
+                            self.clear_inputs(gba);
+                            return stop;
+                        }
+                    } else {
+                        self.drive_spin(gba, profile);
+                    }
                     gba.run_frame();
                     self.spin_frames += 1;
                 }
@@ -945,6 +1046,68 @@ impl Hunter {
         for b in WILD_DIRS {
             gba.bus.io.joypad.set_button(b, tapping && b == active);
         }
+    }
+
+    /// Dirige a pesca ([`HuntMethod::Fishing`]) por um frame, seguindo o passo da
+    /// `Task_Fishing`:
+    ///
+    /// - sem a task (e sem fisgada pendente): toca SELECT pra lançar a vara;
+    /// - nos "..." nada (um A ali espanta o peixe);
+    /// - na mordida ([`FISH_WAIT_FOR_A`]) toca A no mesmo frame;
+    /// - nos textos (fisgou / escapou / nem uma beliscada) toca A pra avançar.
+    ///
+    /// Fisgou ⇒ espera a batalha sem relançar (a task acaba antes da
+    /// transição). `Some(CannotFish)` = a vara não abre: a caça para.
+    fn drive_fish(&mut self, gba: &mut Gba, profile: &GameProfile) -> Option<CheckResult> {
+        let tasks = profile.tasks?;
+        let func = *self
+            .fish_func
+            .get_or_insert_with(|| find_fishing_task(&gba.bus.cartridge.rom, tasks));
+        let Some(func) = func else {
+            return Some(CheckResult::CannotFish);
+        };
+        let mut a = false;
+        let mut select = false;
+        match fishing_step(gba, tasks, func) {
+            Some(step) => {
+                self.fish_idle = 0;
+                self.fish_misses = 0;
+                if step == FISH_MON_ON_HOOK || step == FISH_MON_ON_HOOK + 1 {
+                    self.fish_hooked = true;
+                }
+                a = match step {
+                    FISH_WAIT_FOR_A => !self.fish_a_last,
+                    FISH_TEXT_FIRST..=FISH_TEXT_LAST => {
+                        self.spin_frames.is_multiple_of(FISH_TEXT_TAP_EVERY)
+                    }
+                    _ => false,
+                };
+            }
+            None if self.fish_hooked => {
+                // Fisgou: a batalha vem aí. Só desiste se ela nunca chegar.
+                self.fish_idle += 1;
+                if self.fish_idle > FISH_HOOK_TIMEOUT {
+                    self.fish_hooked = false;
+                    self.fish_idle = 0;
+                }
+            }
+            None => {
+                if self.fish_idle % FISH_CAST_RETRY == FISH_CAST_DELAY {
+                    if self.fish_misses >= FISH_MAX_MISSES {
+                        return Some(CheckResult::CannotFish);
+                    }
+                    self.fish_misses += 1;
+                    select = true;
+                }
+                self.fish_idle += 1;
+            }
+        }
+        self.fish_a_last = a;
+        for b in WILD_ALL_BUTTONS {
+            let on = (b == Button::A && a) || (b == Button::Select && select);
+            gba.bus.io.joypad.set_button(b, on);
+        }
+        None
     }
 
     /// Toca a sequência de fuga ([`FLEE_INPUTS`]) em ciclo, um botão por passo de
@@ -1009,6 +1172,10 @@ impl Hunter {
     fn resume_spin(&mut self, gba: &mut Gba) {
         self.clear_inputs(gba);
         self.wild_phase = WildPhase::Spinning;
+        self.fish_hooked = false;
+        self.fish_idle = 0;
+        self.fish_misses = 0;
+        self.fish_a_last = false;
         self.spin_frames = (self.spin_frames / WILD_TURN_FRAMES + 1) * WILD_TURN_FRAMES;
         self.reroll_seed(); // nova seed + seed_injected=false (injeta no próximo giro)
     }
@@ -1069,6 +1236,7 @@ mod tests {
             quest_log: Some(0x0203_1DD8),
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1116,6 +1284,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1179,6 +1348,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1236,6 +1406,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1383,6 +1554,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1479,6 +1651,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1525,6 +1698,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1609,6 +1783,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1666,6 +1841,7 @@ mod tests {
             quest_log: None,
             saved_party_count: Some(SavedPartyCount::Ptr(0x0300_0100, 0x34)),
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1712,6 +1888,7 @@ mod tests {
             quest_log: None,
             saved_party_count: None,
             player_facing: None,
+            tasks: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1851,6 +2028,7 @@ mod tests {
         let mut h = Hunter::new();
         let profile = GameProfile {
             player_facing: None,
+            tasks: None,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -1897,6 +2075,7 @@ mod tests {
         let mut h = Hunter::new();
         let profile = GameProfile {
             player_facing: None,
+            tasks: None,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -1947,6 +2126,116 @@ mod tests {
             h.drive_spin(&mut gba, &profile);
             assert!(pressed(&gba, dir), "giro {turn}: deveria tocar {dir:?}");
         }
+    }
+
+    /// ROM sintética com a `Task_Fishing` em `0x1000` (com um `bl` qualquer) e o
+    /// literal pool apontando pro `gTasks` do Emerald.
+    fn fishing_rom() -> Vec<u8> {
+        let mut rom = vec![0u8; 0x2000];
+        rom[0x1000..0x1030].copy_from_slice(&FISHING_TASK_CODE);
+        rom[0x101E..0x1022].copy_from_slice(&[0x5A, 0xF2, 0xF9, 0xFB]);
+        rom[0x1030..0x1034].copy_from_slice(&0x0849_755Cu32.to_le_bytes());
+        rom[0x1034..0x1038].copy_from_slice(&0x0300_5E00u32.to_le_bytes());
+        rom
+    }
+
+    #[test]
+    fn finds_fishing_task_only_with_the_games_gtasks() {
+        let rom = fishing_rom();
+        assert_eq!(find_fishing_task(&rom, 0x0300_5E00), Some(0x0800_1001));
+        // Mesmo código com o gTasks de outro jogo no pool: não é a task.
+        assert_eq!(find_fishing_task(&rom, 0x0300_5090), None);
+        // Um byte do código (fora do `bl`) diferente: não casa.
+        let mut other = rom.clone();
+        other[0x1002] ^= 0xFF;
+        assert_eq!(find_fishing_task(&other, 0x0300_5E00), None);
+    }
+
+    #[test]
+    fn drive_fish_follows_the_fishing_task() {
+        let mut gba = Gba::new();
+        gba.load_rom(fishing_rom());
+        let profile = *games::detect("BPEE").unwrap();
+        let tasks = profile.tasks.unwrap();
+        let pressed =
+            |gba: &Gba, b: Button| (gba.bus.io.joypad.keyinput() & (1 << (b as u16))) == 0;
+        let set_task = |gba: &mut Gba, step: Option<u16>| {
+            // Task 3 (as outras ficam inativas).
+            let t = tasks + 3 * TASK_SIZE;
+            gba.bus.write_u32(t, 0x0800_1001);
+            gba.bus.write_u8(t + 4, step.is_some() as u8);
+            gba.bus.write_u16(t + 8, step.unwrap_or(0));
+        };
+        let mut h = Hunter::new();
+        let step = |h: &mut Hunter, gba: &mut Gba| {
+            let r = h.drive_fish(gba, &profile);
+            h.spin_frames += 1;
+            r
+        };
+
+        // Sem a task: lança a vara (SELECT) uma vez, depois da folga.
+        set_task(&mut gba, None);
+        let mut selects = 0;
+        for _ in 0..FISH_CAST_RETRY {
+            assert_eq!(step(&mut h, &mut gba), None);
+            selects += pressed(&gba, Button::Select) as u32;
+            assert!(
+                !pressed(&gba, Button::A),
+                "A no overworld (de frente pra água = Surf)"
+            );
+        }
+        assert_eq!(selects, 1);
+
+        // "...": nada apertado (um A espantaria o peixe).
+        set_task(&mut gba, Some(4));
+        for _ in 0..30 {
+            step(&mut h, &mut gba);
+            assert!(!pressed(&gba, Button::A) && !pressed(&gba, Button::Select));
+        }
+
+        // Mordida: A no mesmo frame, e solto no seguinte (borda).
+        set_task(&mut gba, Some(FISH_WAIT_FOR_A));
+        step(&mut h, &mut gba);
+        assert!(pressed(&gba, Button::A));
+        step(&mut h, &mut gba);
+        assert!(!pressed(&gba, Button::A));
+
+        // Fisgou: a task some antes da batalha — não relança a vara.
+        set_task(&mut gba, Some(FISH_MON_ON_HOOK));
+        step(&mut h, &mut gba);
+        set_task(&mut gba, None);
+        for _ in 0..FISH_HOOK_TIMEOUT {
+            assert_eq!(step(&mut h, &mut gba), None);
+            assert!(
+                !pressed(&gba, Button::Select),
+                "relançou durante a transição"
+            );
+        }
+    }
+
+    #[test]
+    fn drive_fish_gives_up_when_select_does_not_cast() {
+        let mut gba = Gba::new();
+        gba.load_rom(fishing_rom());
+        let profile = *games::detect("BPEE").unwrap();
+        let mut h = Hunter::new();
+        let mut result = None;
+        for _ in 0..FISH_CAST_RETRY * (FISH_MAX_MISSES + 1) {
+            result = h.drive_fish(&mut gba, &profile);
+            if result.is_some() {
+                break;
+            }
+        }
+        assert_eq!(result, Some(CheckResult::CannotFish));
+
+        // Sem a Task_Fishing na ROM: para na hora.
+        let mut gba = Gba::new();
+        gba.load_rom(vec![0u8; 0x2000]);
+        let mut h = Hunter::new();
+        assert_eq!(
+            h.drive_fish(&mut gba, &profile),
+            Some(CheckResult::CannotFish)
+        );
     }
 
     /// `drive_flee` às cegas (cursor não mapeado) cicla [`FLEE_INPUTS`]

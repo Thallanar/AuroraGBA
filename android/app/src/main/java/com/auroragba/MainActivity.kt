@@ -1862,6 +1862,19 @@ class MainActivity : Activity(), Host {
         }
     }
 
+    /** Pesca: a vara não lançou (não registrada, longe da água); a caça parou. */
+    private fun onHuntCannotFish() {
+        hunting = false
+        runOnUiThread {
+            stopHuntUI()
+            AlertDialog.Builder(this)
+                .setTitle(tr(R.string.hunt_cannot_fish_title))
+                .setMessage(tr(R.string.hunt_cannot_fish_msg))
+                .setPositiveButton(tr(R.string.ok), null)
+                .show()
+        }
+    }
+
     /** Grava o `.sav` em disco se houve alteração desde a última gravação. */
     private fun flushBackup() {
         val code = currentGameCode ?: return
@@ -2199,6 +2212,7 @@ class MainActivity : Activity(), Host {
                         NativeBridge.HUNT_SHINY -> onHuntFinished()
                         NativeBridge.HUNT_PARTY_FULL -> onHuntPartyFull()
                         NativeBridge.HUNT_NOT_ENOUGH_COINS -> onHuntNoCoins()
+                        NativeBridge.HUNT_CANNOT_FISH -> onHuntCannotFish()
                     }
                 } else {
                     val speed = ffSpeed

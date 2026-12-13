@@ -180,6 +180,8 @@
     <string name="hunt_casino_tip">Save in front of the Pokémon prize clerk, with enough coins for %1$s and a free party slot. The app picks the prize from the list on its own; coins aren\'t spent.</string>
     <string name="hunt_no_coins_title">Not enough coins</string>
     <string name="hunt_no_coins_msg">%1$s costs %2$d coins and the save has %3$d. Get more coins, save in front of the counter and start again.</string>
+    <string name="hunt_cannot_fish_title">The rod didn\'t cast</string>
+    <string name="hunt_cannot_fish_msg">Register a rod on SELECT, stand facing the water, close any open message and start the hunt again.</string>
     <string name="hunt_go">Hunt %1$s</string>
     <string name="hunt_label_hunting">Hunting</string>
     <string name="hunt_running">Running</string>

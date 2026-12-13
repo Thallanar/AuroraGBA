@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use auroragba_shiny::games::{TargetDef, TargetKind};
+use auroragba_shiny::games::{HuntMethod, TargetDef, TargetKind};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Stroke};
 
 use crate::i18n::{self, t, Lang};
@@ -126,6 +126,12 @@ fn prep_tip(target: &TargetDef, name: &str) -> String {
                 "y un espacio libre en el equipo. La app elige el premio de la lista sola, y las monedas no se gastan: cada intento empieza de nuevo desde la partida.",
             )
         ),
+        TargetKind::Wild if target.method == HuntMethod::Fishing => t(
+            "Registre uma vara no SELECT e fique de frente para a água, com um primeiro do time saudável e mais rápido que os peixes. A caça lança, puxa na fisgada e foge até aparecer um shiny.",
+            "Register a rod on SELECT and stand facing the water, with a healthy lead faster than the fish. The hunt casts, reels in on the bite and runs until a shiny shows up.",
+            "Registra una caña en SELECT y ponte frente al agua, con el primero del equipo sano y más rápido que los peces. La caza lanza, tira al picar y huye hasta que aparezca un shiny.",
+        )
+        .to_string(),
         TargetKind::Wild => t(
             "Fique parado na grama com o primeiro do time saudável. A caça gira no lugar até aparecer um shiny.",
             "Stand still in the grass with a healthy lead Pokémon. The hunt spins in place until a shiny shows up.",

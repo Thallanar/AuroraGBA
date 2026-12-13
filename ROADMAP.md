@@ -217,10 +217,16 @@ auroragba/
       (um Beldum que já estava no time não é confundido com ele).
       Cobre o **Beldum** na casa do Steven pós-E4 e os **iniciais de Johto**
       (presente do Birch pós-National Dex).
-- [~] Método: pesca (rod) — tentativa estacionada. A ideia é o mesmo selvagem
-      sem reset, mas disparado por usar a vara em vez de andar; faltou mapear a
-      máquina de estados do minigame de fisgada (mordida → A no tempo certo) e a
-      leitura confiável do encontro. Parado (o WildSpin Marco 2 já está pronto).
+- [X] Método: pesca (`HuntMethod::Fishing`) — sem reset, vara registrada no
+      SELECT e de frente pra água. A caça segue o passo da `Task_Fishing`
+      (`gTasks[i].data[0]`): lança com SELECT, não aperta nada nos "..." (um A
+      ali espanta o peixe), toca A no mesmo frame da mordida e nos textos, e não
+      relança entre a fisgada e a batalha. Checagem e fuga são as do selvagem.
+      O endereço da `Task_Fishing` sai da própria ROM (código idêntico nos cinco
+      jogos + `gTasks` no literal pool), então vale pra qualquer revisão. Vara
+      que não lança (não registrada, longe da água) para a caça com aviso.
+      Validado sem interface no save real do Emerald (Super Rod, 8 tentativas
+      encadeadas); FR/LG e R/S pela assinatura na ROM, falta caça em jogo.
 - [ ] (Opcional avançado) RNG manipulation
 
 ### Fase 7 — Port Android (4–6 semanas)
@@ -490,7 +496,7 @@ Otimizações estruturais do interpretador, medidas em release headless.
   — Groudon/Kyogre do clima anormal, com passo de aproximação). Ruby/Sapphire
   também fechados. FireRed/LeafGreen com perfis prontos (falta validar em jogo).
   Selvagem com fuga encadeada (Marco 2) robusta desde o #75 e disponível nos
-  cinco jogos (R/S no #76). Falta a pesca (estacionada).
+  cinco jogos (R/S no #76). Pesca nos cinco jogos (0.78.1).
 - [~] Fase 7 — Android: ponte JNI + app Kotlin (render GL ES + controles touch +
   **áudio via AudioTrack**), build via cargo-ndk + Gradle, **validado no emulador
   rodando Pokémon Emerald**. Saves (`.sav` + estados, espelho SAF), biblioteca de
@@ -529,8 +535,8 @@ Otimizações estruturais do interpretador, medidas em release headless.
 - **Bugs**: os bugs pontuais conhecidos vivem em [`BUGS.md`](./BUGS.md).
 - **Timing de ciclos**: hoje cada instrução conta como 1 ciclo (placeholder);
   falta wait states por região de memória (afeta precisão fina e pitch de áudio).
-- **Faltam**: Fase 6 (validar FireRed/LeafGreen em jogo + método de pesca,
-  estacionado), mosaic afim (só BG texto + OBJ implementados),
+- **Faltam**: Fase 6 (validar FireRed/LeafGreen em jogo, e a pesca fora do
+  Emerald), mosaic afim (só BG texto + OBJ implementados),
   APK Android assinado, link Android↔PC sobre Wi-Fi (latência) e o relay de
   internet (Fase Link L4).
 
