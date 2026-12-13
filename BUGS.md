@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-12-12_
+> _Última atualização: 2026-12-13_
 
 ## Abertos
 
@@ -17,6 +17,13 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Linha "amassando" a imagem ao rolar na vertical** (core, todas as
+  plataformas) — PR da 0.77.7. O `run_frame` rodava 280896 ciclos soltos e
+  descartava a sobra da última instrução; desde o timing real das instruções
+  (#98) essa sobra passou a existir e a fronteira do frame escorregava ~1
+  linha a cada ~600 frames pra dentro da tela. A imagem entregue virava metade
+  frame novo, metade velho, e ao rolar aparecia a costura. Agora o frame fecha
+  sempre na entrada do VBlank (linha 160), inclusive no link (master).
 - **Caça selvagem saía andando em quadrado** (WildSpin) — PR da 0.77.6. Depois
   de uma fuga, o 1º toque às vezes era a direção que o personagem já
   encarava: o giro adivinhava essa direção pela ordem do ciclo, e os toques

@@ -218,6 +218,12 @@ impl Ppu {
         target.saturating_sub(self.cycles).max(1)
     }
 
+    /// Ciclos decorridos desde o início do frame (linha 0, ciclo 0).
+    #[inline]
+    pub fn frame_cycle(&self) -> u32 {
+        self.vcount as u32 * CYCLES_PER_SCANLINE + self.cycles
+    }
+
     fn reload_affine_refs(&mut self) {
         for k in 0..2 {
             self.bg_cur_x[k] = self.bg_ref_x[k];

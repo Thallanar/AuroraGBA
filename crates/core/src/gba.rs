@@ -147,13 +147,30 @@ impl Gba {
         }
     }
 
-    /// Executa um frame inteiro (~280896 ciclos). Placeholder.
+    /// Executa um frame: roda até a PPU entrar no próximo VBlank (linha 160).
+    ///
+    /// Parar sempre ali garante que o framebuffer devolvido tem as 160 linhas do
+    /// MESMO frame. Rodar 280896 ciclos "soltos" deixava a sobra da última
+    /// instrução escorregar a fronteira (~1 linha a cada ~600 frames) pra dentro
+    /// da tela, e o quadro mostrado virava metade novo, metade velho — uma
+    /// costura que "amassava" a imagem ao rolar na vertical.
     pub fn run_frame(&mut self) {
-        let mut cycles = 0u32;
-        while cycles < 280_896 {
-            cycles += self.step();
+        let target = self.cycles_until_vblank();
+        self.run_cycles(target);
+    }
+
+    /// Ciclos que faltam até a PPU entrar no próximo VBlank, em `1..=280896`
+    /// (exatamente no VBlank, conta o frame inteiro seguinte). Inclui os ciclos
+    /// ainda não entregues à PPU (`ppu_pending`).
+    pub fn cycles_until_vblank(&self) -> u32 {
+        use crate::ppu::{CYCLES_PER_SCANLINE, TOTAL_SCANLINES, VISIBLE_SCANLINES};
+        const FRAME: u32 = CYCLES_PER_SCANLINE * TOTAL_SCANLINES as u32;
+        const VBLANK: u32 = CYCLES_PER_SCANLINE * VISIBLE_SCANLINES as u32;
+        let now = (self.bus.ppu.frame_cycle() + self.ppu_pending) % FRAME;
+        match (VBLANK + FRAME - now) % FRAME {
+            0 => FRAME,
+            n => n,
         }
-        self.bus.flush_apu();
     }
 
     /// Executa ~`target` ciclos (para no fim da instrução que cruzar a meta) e
@@ -492,5 +509,41 @@ mod state_tests {
             gba.run_frame();
         }
         assert_eq!(gba.save_state(), after_more);
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use crate::ppu::VISIBLE_SCANLINES;
+
+    /// ROM com um `b .` (ARM) no início: cada volta custa vários ciclos, então
+    /// a última instrução do frame sempre passa um pouco da meta.
+    fn spin_gba() -> Gba {
+        let mut rom = vec![0u8; 0x200];
+        rom[0..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes());
+        let mut gba = Gba::new();
+        gba.load_rom(rom);
+        gba.cpu.setup_direct_boot();
+        gba.cpu.regs.set_pc(0x0800_0000);
+        gba
+    }
+
+    #[test]
+    fn run_frame_always_ends_at_vblank() {
+        let mut gba = spin_gba();
+        // A sobra de ciclos não pode escorregar a fronteira pra dentro da tela.
+        for _ in 0..3000 {
+            gba.run_frame();
+            assert_eq!(gba.bus.ppu.vcount, VISIBLE_SCANLINES);
+        }
+    }
+
+    #[test]
+    fn run_frame_realigns_from_mid_frame() {
+        let mut gba = spin_gba();
+        gba.run_cycles(100_000); // no meio da tela (estado antigo fora de fase)
+        gba.run_frame();
+        assert_eq!(gba.bus.ppu.vcount, VISIBLE_SCANLINES);
     }
 }
