@@ -469,6 +469,8 @@ const EMERALD: GameProfile = GameProfile {
             method: HuntMethod::StaticGift,
             cursor: StarterCursor::Center,
         },
+        LILEEP_FOSSIL,
+        ANORITH_FOSSIL,
         // Selvagem na grama (qualquer espécie). `species: 0` = não filtra: a caça
         // para no PRIMEIRO selvagem que carregar, qualquer que seja. Use deixando
         // o personagem parado EM CIMA da grama; o Hunter cicla as direções pra dar
@@ -563,6 +565,23 @@ const RS_ACTION_CURSOR: u32 = 0x0202_4E60;
 /// `gTasks` do R/S (é a base do cursor do inicial, 0x03004B28 - 8).
 const RS_TASKS: u32 = 0x0300_4B20;
 
+/// Fósseis de Hoenn (R/S/E), revividos pelo cientista da Devon em Rustboro:
+/// salve em frente a ele depois de entregar o fóssil (o PID nasce quando ele te
+/// entrega o Pokémon), como os de Kanto. Índices internos conferidos na tabela
+/// de nomes das três ROMs.
+const LILEEP_FOSSIL: TargetDef = TargetDef {
+    name: "Lileep (fóssil)",
+    species: 388,
+    slot: Slot::Player,
+    method: HuntMethod::StaticGift,
+    cursor: StarterCursor::Center,
+};
+const ANORITH_FOSSIL: TargetDef = TargetDef {
+    name: "Anorith (fóssil)",
+    species: 390,
+    ..LILEEP_FOSSIL
+};
+
 /// Pesca (qualquer espécie): o mesmo alvo nos cinco jogos.
 const FISHING_ANY: TargetDef = TargetDef {
     name: "Pesca (qualquer)",
@@ -615,6 +634,8 @@ const RUBY: GameProfile = GameProfile {
         TREECKO_RS,
         TORCHIC_RS,
         MUDKIP_RS,
+        LILEEP_FOSSIL,
+        ANORITH_FOSSIL,
         WILD_ANY_RS,
         FISHING_ANY,
     ],
@@ -651,6 +672,8 @@ const SAPPHIRE: GameProfile = GameProfile {
         TREECKO_RS,
         TORCHIC_RS,
         MUDKIP_RS,
+        LILEEP_FOSSIL,
+        ANORITH_FOSSIL,
         WILD_ANY_RS,
         FISHING_ANY,
     ],
@@ -923,6 +946,12 @@ mod tests {
             TargetKind::Starter
         );
         assert_eq!(find("BPRE", "Kabuto (fóssil)").kind(), TargetKind::Gift);
+        for code in ["BPEE", "AXVE", "AXPE"] {
+            let lileep = find(code, "Lileep (fóssil)");
+            assert_eq!((lileep.kind(), lileep.species), (TargetKind::Gift, 388));
+            let anorith = find(code, "Anorith (fóssil)");
+            assert_eq!((anorith.kind(), anorith.species), (TargetKind::Gift, 390));
+        }
         assert_eq!(find("BPEE", "Groudon").kind(), TargetKind::Legendary);
         let wild = find("BPEE", "Selvagem (qualquer)");
         assert_eq!(wild.kind(), TargetKind::Wild);
