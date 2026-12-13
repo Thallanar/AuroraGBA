@@ -215,14 +215,17 @@ impl<T: Transport> LinkSession<T> {
     /// até o fim do frame, e troca pela rede NESSE instante. Repete até fechar
     /// o frame — quantas transferências o jogo pedir (sem teto por frame).
     fn run_frame_master(&mut self, gba: &mut Gba) -> io::Result<()> {
+        // O frame fecha no próximo VBlank (como `Gba::run_frame`), pra tela sair
+        // inteira; o child espelha os `delta` e fecha junto.
+        let frame_cycles = gba.cycles_until_vblank();
         let mut total = 0u32;
         loop {
             // Roda até o jogo escrever START (para no instante exato) ou gastar
             // o que falta do frame.
-            let budget = FRAME_CYCLES.saturating_sub(total);
+            let budget = frame_cycles.saturating_sub(total);
             let (ran, armed) = gba.run_until_transfer(budget);
             total += ran;
-            let frame_end = total >= FRAME_CYCLES;
+            let frame_end = total >= frame_cycles;
 
             self.trace_regs_irq(gba);
 
