@@ -38,6 +38,12 @@ pub enum HuntMethod {
     /// o sorteio de encontro; quando um selvagem carrega no `gEnemyParty`, checa o
     /// shiny. (A fuga pra encadear tentativas vem no Marco 2.)
     WildSpin,
+    /// Pesca com a vara registrada no SELECT, de frente pra água: sem reset, como
+    /// o [`HuntMethod::WildSpin`] (mesma checagem e mesma fuga), mas o encontro sai
+    /// da vara. O A não pode ser martelado — apertar durante os "..." espanta o
+    /// peixe —, então a caça segue o passo da `Task_Fishing` (`gTasks[i].data[0]`,
+    /// ver [`GameProfile::tasks`]) e só aperta A na fisgada e nos textos.
+    Fishing,
     /// Presente estático recebido por script (ex.: Beldum na casa do Steven pós-E4,
     /// iniciais de outras regiões pós-National Dex). O jogo roda `CreateMon(Random())`
     /// no momento em que você pega, então **soft-reset re-rola o PID** — mesma lógica
@@ -211,15 +217,18 @@ impl TargetDef {
             HuntMethod::Starter => TargetKind::Starter,
             HuntMethod::StaticGift if self.name.contains("(inicial)") => TargetKind::Starter,
             HuntMethod::StaticGift => TargetKind::Gift,
-            HuntMethod::WildSpin => TargetKind::Wild,
+            HuntMethod::WildSpin | HuntMethod::Fishing => TargetKind::Wild,
             HuntMethod::GameCornerPrize { .. } => TargetKind::GameCorner,
         }
     }
 
     /// Nome pra exibir sem o sufixo de grupo ("Beldum (presente)" → "Beldum"):
     /// o grupo já aparece no título da seção. O selvagem vira "Qualquer
-    /// selvagem" no idioma pedido.
+    /// selvagem" e a pesca, "Pesca", no idioma pedido.
     pub fn display_name(&self, lang: crate::lang::Lang) -> &'static str {
+        if self.method == HuntMethod::Fishing {
+            return lang.pick(["Pesca", "Fishing", "Pesca"]);
+        }
         if self.kind() == TargetKind::Wild && self.species == 0 {
             return lang.pick(["Qualquer selvagem", "Any wild Pokémon", "Cualquier salvaje"]);
         }
@@ -279,6 +288,11 @@ pub struct GameProfile {
     /// de cada passo e o mantêm andando. `None` = não mapeado (o giro adivinha a
     /// direção pela ordem do ciclo).
     pub player_facing: Option<u32>,
+    /// Endereço de `gTasks` (16 `Task` de 40 bytes: `func` em +0, `isActive` em
+    /// +4, `data[16]` em +8). A pesca acha a `Task_Fishing` aqui; o endereço da
+    /// função vem da própria ROM (ver `find_fishing_task`), então vale pra
+    /// qualquer revisão. `None` = sem pesca.
+    pub tasks: Option<u32>,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -327,6 +341,8 @@ const EMERALD: GameProfile = GameProfile {
     saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5D8C, 0x234)),
     // pokeemerald: gObjectEvents 0x02037350 + 0x18; conferido girando no save.
     player_facing: Some(0x0203_7368),
+    // pokeemerald: gTasks (é a mesma base do cursor do inicial, 0x03005E08 - 8).
+    tasks: Some(0x0300_5E00),
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -465,6 +481,7 @@ const EMERALD: GameProfile = GameProfile {
             method: HuntMethod::WildSpin,
             cursor: StarterCursor::Center,
         },
+        FISHING_ANY,
     ],
 };
 
@@ -543,6 +560,18 @@ const RS_BATTLE_FLAG: (u32, u8) = (0x0300_1BAD, 0x02);
 /// menu ⇒ 0,1,3,2,0, candidato único).
 const RS_ACTION_CURSOR: u32 = 0x0202_4E60;
 
+/// `gTasks` do R/S (é a base do cursor do inicial, 0x03004B28 - 8).
+const RS_TASKS: u32 = 0x0300_4B20;
+
+/// Pesca (qualquer espécie): o mesmo alvo nos cinco jogos.
+const FISHING_ANY: TargetDef = TargetDef {
+    name: "Pesca (qualquer)",
+    species: 0,
+    slot: Slot::Enemy,
+    method: HuntMethod::Fishing,
+    cursor: StarterCursor::Center,
+};
+
 /// Selvagem na grama (qualquer espécie) — mesmo WildSpin do Emerald/FRLG.
 const WILD_ANY_RS: TargetDef = TargetDef {
     name: "Selvagem (qualquer)",
@@ -572,6 +601,7 @@ const RUBY: GameProfile = GameProfile {
     saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
     // pokeruby: gMapObjects 0x030048A0 + 0x18; conferido girando no save.
     player_facing: Some(0x0300_48B8),
+    tasks: Some(RS_TASKS),
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -586,6 +616,7 @@ const RUBY: GameProfile = GameProfile {
         TORCHIC_RS,
         MUDKIP_RS,
         WILD_ANY_RS,
+        FISHING_ANY,
     ],
 };
 
@@ -606,6 +637,7 @@ const SAPPHIRE: GameProfile = GameProfile {
     saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
     // Igual ao Ruby (conferido no Sapphire rev 2).
     player_facing: Some(0x0300_48B8),
+    tasks: Some(RS_TASKS),
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -620,6 +652,7 @@ const SAPPHIRE: GameProfile = GameProfile {
         TORCHIC_RS,
         MUDKIP_RS,
         WILD_ANY_RS,
+        FISHING_ANY,
     ],
 };
 
@@ -767,6 +800,7 @@ macro_rules! kanto_targets {
         method: HuntMethod::WildSpin,
         cursor: StarterCursor::Center,
     },
+    FISHING_ANY,
             $($extra,)*
         ]
     };
@@ -841,6 +875,8 @@ const FIRERED: GameProfile = GameProfile {
     saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5008, 0x34)),
     // pokefirered: gObjectEvents 0x02036E38 + 0x18; conferido no FR e no LG.
     player_facing: Some(0x0203_6E50),
+    // pokefirered: gTasks — o mesmo valor está no literal pool da Task_Fishing.
+    tasks: Some(0x0300_5090),
     targets: FIRERED_TARGETS,
 };
 
@@ -891,6 +927,9 @@ mod tests {
         let wild = find("BPEE", "Selvagem (qualquer)");
         assert_eq!(wild.kind(), TargetKind::Wild);
         assert_eq!(wild.display_name(Lang::Es), "Cualquier salvaje");
+        let fishing = find("AXVE", "Pesca (qualquer)");
+        assert_eq!(fishing.kind(), TargetKind::Wild);
+        assert_eq!(fishing.display_name(Lang::En), "Fishing");
         // Todo alvo cai num grupo e tem nome não vazio nos 3 idiomas.
         for p in PROFILES {
             for t in p.targets {
@@ -1024,10 +1063,13 @@ mod tests {
                 assert!(p.action_cursor.is_some(), "{}: sem action_cursor", p.name);
             }
         }
-        // Os cinco jogos têm caça de selvagem.
-        assert!(PROFILES
-            .iter()
-            .all(|p| p.targets.iter().any(|t| t.method == HuntMethod::WildSpin)));
+        // Os cinco jogos têm caça de selvagem e de pesca (que reusa a fuga e
+        // ainda precisa do gTasks).
+        for p in PROFILES {
+            assert!(p.targets.iter().any(|t| t.method == HuntMethod::WildSpin));
+            assert!(p.targets.iter().any(|t| t.method == HuntMethod::Fishing));
+            assert!(p.tasks.is_some(), "{}: pesca sem gTasks", p.name);
+        }
     }
 
     #[test]

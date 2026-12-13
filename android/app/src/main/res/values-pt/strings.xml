@@ -179,6 +179,8 @@
     <string name="hunt_casino_tip">Salve na frente do atendente dos prêmios Pokémon, com moedas pro %1$s e um espaço livre no time. O app escolhe o prêmio na lista sozinho; as moedas não se gastam.</string>
     <string name="hunt_no_coins_title">Moedas insuficientes</string>
     <string name="hunt_no_coins_msg">%1$s custa %2$d moedas e o save tem %3$d. Junte mais moedas, salve em frente ao balcão e comece de novo.</string>
+    <string name="hunt_cannot_fish_title">A vara não lançou</string>
+    <string name="hunt_cannot_fish_msg">Registre uma vara no SELECT, fique de frente para a água, feche as mensagens abertas e comece a caça de novo.</string>
     <string name="hunt_go">Caçar %1$s</string>
     <string name="hunt_label_hunting">Caçando</string>
     <string name="hunt_running">Rodando</string>

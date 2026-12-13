@@ -1365,8 +1365,10 @@ impl AuroraApp {
             // Descarta o áudio gerado durante a caça (não toca; evita crescer o buffer).
             self.gba.bus.apu.buffer.clear();
             ran += 1;
-            if matches!(result, CheckResult::Shiny | CheckResult::PartyFull)
-                || start.elapsed() >= budget
+            if matches!(
+                result,
+                CheckResult::Shiny | CheckResult::PartyFull | CheckResult::CannotFish
+            ) || start.elapsed() >= budget
             {
                 break;
             }
@@ -1410,6 +1412,20 @@ impl AuroraApp {
             );
             self.set_status(msg.clone());
             self.hunt_warning = Some(msg);
+        }
+        if result == CheckResult::CannotFish {
+            // A vara não lança: sem ela registrada ou longe da água, a caça
+            // ficaria apertando SELECT pra sempre.
+            self.hunting = false;
+            self.running = true;
+            self.hunt_stopped = Some(Instant::now());
+            let msg = t(
+                "A vara não lançou. Registre uma vara no SELECT, fique de frente para a água, feche as mensagens abertas e comece a caça de novo.",
+                "The rod didn't cast. Register a rod on SELECT, stand facing the water, close any open message and start the hunt again.",
+                "La caña no se lanzó. Registra una caña en SELECT, ponte frente al agua, cierra los mensajes abiertos y empieza la caza de nuevo.",
+            );
+            self.set_status(msg);
+            self.hunt_warning = Some(msg.into());
         }
         if result == CheckResult::Shiny {
             // Achou! Devolve o controle no momento pós-seleção: o jogo entra na
