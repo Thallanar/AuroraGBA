@@ -327,7 +327,15 @@ fn gift_tip(name: &str, lang: Lang) -> &'static str {
         "\n\nIniciales de Johto: laboratorio de Abedul, tras completar la Pokédex de Hoenn. \
          Guarda frente a la Poké Ball del objetivo.",
     ];
-    let tips: [(&str, [&str; 3]); 8] = [
+    const HOENN_FOSSIL: [&str; 3] = [
+        "\n\nFósseis de Hoenn: entregue o fóssil ao cientista da Devon (Rustboro, 2º \
+         andar), saia e volte, e salve em frente a ele ANTES de falar de novo.",
+        "\n\nHoenn fossils: give the fossil to the Devon scientist (Rustboro, 2nd floor), \
+         leave and come back, and save in front of him BEFORE talking to him again.",
+        "\n\nFósiles de Hoenn: entrega el fósil al científico de Devon (Ciudad Férrica, \
+         2.ª planta), sal y vuelve, y guarda frente a él ANTES de hablarle de nuevo.",
+    ];
+    let tips: [(&str, [&str; 3]); 10] = [
         (
             "Beldum",
             [
@@ -366,6 +374,9 @@ fn gift_tip(name: &str, lang: Lang) -> &'static str {
                  frente a la Poké Ball del objetivo.",
             ],
         ),
+        // Antes do "(fóssil)" genérico (o de Kanto): a busca para no 1º que casar.
+        ("Lileep", HOENN_FOSSIL),
+        ("Anorith", HOENN_FOSSIL),
         (
             "(fóssil)",
             [
@@ -469,6 +480,23 @@ mod tests {
         ] {
             assert_eq!(help(code, name).video, None, "{name} não tem vídeo ainda");
         }
+    }
+
+    /// Fóssil de Hoenn aponta pra Devon, não pro laboratório de Cinnabar.
+    #[test]
+    fn fossil_tip_matches_the_region() {
+        for code in ["BPEE", "AXVE", "AXPE"] {
+            let body = help(code, "Lileep (fóssil)").body;
+            assert!(
+                body.contains("Devon") && !body.contains("Cinnabar"),
+                "{code}"
+            );
+            assert!(
+                help(code, "Anorith (fóssil)").body.contains("Devon"),
+                "{code}"
+            );
+        }
+        assert!(help("BPRE", "Kabuto (fóssil)").body.contains("Cinnabar"));
     }
 
     #[test]

@@ -215,8 +215,11 @@ auroragba/
       para na hora com aviso (antes o A-mash ia até a tela de apelido e batizava
       o presente de `AAAAAAA`), e o presente só conta num slot que estava vazio
       (um Beldum que já estava no time não é confundido com ele).
-      Cobre o **Beldum** na casa do Steven pós-E4 e os **iniciais de Johto**
-      (presente do Birch pós-National Dex).
+      Cobre o **Beldum** na casa do Steven pós-E4, os **iniciais de Johto**
+      (presente do Birch pós-National Dex) e, desde a 0.79.1, os **fósseis de
+      Hoenn** em R/S/E (Lileep e Anorith, revividos na Devon em Rustboro;
+      índices 388/390 conferidos na tabela de nomes das três ROMs — falta uma
+      caça em jogo).
 - [X] Método: pesca (`HuntMethod::Fishing`) — sem reset, vara registrada no
       SELECT e de frente pra água. A caça segue o passo da `Task_Fishing`
       (`gTasks[i].data[0]`): lança com SELECT, não aperta nada nos "..." (um A
