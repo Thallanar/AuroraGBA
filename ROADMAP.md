@@ -254,13 +254,15 @@ auroragba/
         e a alta na entrega. Salvo com ovo esperando e uma vaga no time, o reset
         re-rola a alta: caça tipo presente. Falta um save em frente ao velhinho
         com ovo esperando.
-- [ ] **Janela flutuante da caça no Android** (picture-in-picture; aprovada em
-      18/dez, em desenho). Minimizar o app com uma caça rodando vira uma
-      janelinha com o jogo e o número de tentativas, e a caça segue. Só no
-      Hunter: sem caça, minimizar pausa como hoje. Sem botões e sem opção nas
-      Configurações. Ao achar um shiny, vibra e a janela destaca o achado; tocar
-      nela volta pra tela cheia. Exige Android 8+ (no 7, pausa como hoje) e para
-      com a tela do celular apagada. Desenhar e aprovar antes de codar.
+- [X] **Janela flutuante da caça no Android** (picture-in-picture, 0.81.1).
+      Minimizar com uma caça rodando vira uma janelinha com o jogo e uma faixa
+      (alvo e tentativas), e a caça segue. Só no Hunter: sem caça, minimizar
+      pausa. Sem botões e sem opção nas Configurações. Shiny: vibra e a faixa
+      fica azul, com o jogo rodando mudo; caça parada por falta de preparo:
+      imagem congelada e faixa laranja. O aviso completo espera a volta à tela
+      cheia. Fechar a janela ou apagar a tela do celular suspende a caça, que
+      continua ao voltar. Exige Android 8+. Testado no emulador (Android 17);
+      falta o caminho do Android 8 a 11 (`onUserLeaveHint`) e um aparelho real.
 - [ ] (Opcional avançado) RNG manipulation
 
 ### Fase 7 — Port Android (4–6 semanas)

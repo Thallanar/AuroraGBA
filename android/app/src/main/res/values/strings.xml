@@ -190,6 +190,8 @@
     <string name="hunt_daycare_empty_msg">Leave the parents there, save and start the hunt again.</string>
     <string name="hunt_cannot_walk_title">Your character couldn\'t walk</string>
     <string name="hunt_cannot_walk_msg">Save somewhere with room to the sides, away from grass and trainers, and start the hunt again.</string>
+    <string name="pip_shiny">Shiny!</string>
+    <string name="pip_stopped">Hunt stopped</string>
     <string name="hunt_go">Hunt %1$s</string>
     <string name="hunt_label_hunting">Hunting</string>
     <string name="hunt_running">Running</string>
