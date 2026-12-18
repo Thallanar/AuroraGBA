@@ -180,6 +180,16 @@ class ControlsView(context: Context) : View(context) {
         set(value) { field = value; invalidate() }
     var onSelect: (PadPart) -> Unit = {}
 
+    /**
+     * Passos pra chocar o ovo do time (`null` = sem ovo), num selo que não recebe
+     * toque: embaixo da tela do jogo no retrato e embaixo do Menu na paisagem.
+     */
+    var eggText: String? = null
+        set(value) { if (field != value) { field = value; invalidate() } }
+    /** Chocando agora: o selo ganha destaque. */
+    var eggHatching = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
     private val d = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
     private val active = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 120, 200, 255) }
@@ -207,6 +217,18 @@ class ControlsView(context: Context) : View(context) {
         strokeWidth = 2 * d
     }
     private val selFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(77, 120, 200, 255) }
+    private val eggFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Pal.SURFACE }
+    private val eggStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
+    private val eggIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Pal.ACCENT
+        strokeWidth = 1.5f * d
+    }
+    private val eggLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13 * resources.displayMetrics.scaledDensity
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        fontFeatureSettings = "tnum"
+    }
     private val path = Path()
     private val rect = RectF()
 
@@ -472,6 +494,7 @@ class ControlsView(context: Context) : View(context) {
         computeGeometry()
         if (editing) drawGrid(canvas)
         rectPart(canvas, PadPart.MENU, "☰ MENU", false)
+        if (!editing) drawEgg(canvas)
         if (padHidden && !editing) return
 
         when (model) {
@@ -486,6 +509,46 @@ class ControlsView(context: Context) : View(context) {
         rectPart(canvas, PadPart.L, "L", mask and Btn.L != 0)
         rectPart(canvas, PadPart.R, "R", mask and Btn.R != 0)
         if (editing) drawOutlines(canvas)
+    }
+
+    private fun drawEgg(canvas: Canvas) {
+        val label = eggText ?: return
+        val icon = 16 * d
+        val padX = 14 * d
+        val gap = 8 * d
+        val hTotal = maxOf(32 * d, eggLabel.textSize * 1.9f)
+        val w = padX * 2 + icon + gap + eggLabel.measureText(label)
+        val menu = PadPart.MENU.ordinal
+        // Paisagem: preso ao Menu, que o editor de layout pode ter movido; sem
+        // espaço embaixo dele, vai pra cima.
+        val left = if (portrait) (width - w) / 2 else (cx[menu] - w / 2).coerceIn(0f, maxOf(0f, width - w))
+        val below = cy[menu] + hh[menu] + 8 * d
+        val top = when {
+            portrait -> 16 * d
+            below + hTotal <= height -> below
+            else -> cy[menu] - hh[menu] - 8 * d - hTotal
+        }
+        rect.set(left, top, left + w, top + hTotal)
+        canvas.drawRoundRect(rect, hTotal / 2, hTotal / 2, eggFill)
+        eggStroke.color = if (eggHatching) Pal.ACCENT else Pal.BORDER
+        canvas.drawRoundRect(rect, hTotal / 2, hTotal / 2, eggStroke)
+
+        // Ovo, na grade 24×24 do design.
+        val k = icon / 24
+        val ox = left + padX
+        val oy = top + (hTotal - icon) / 2
+        path.reset()
+        path.moveTo(ox + 12 * k, oy + 3 * k)
+        path.cubicTo(ox + 8 * k, oy + 3 * k, ox + 5 * k, oy + 9 * k, ox + 5 * k, oy + 14 * k)
+        path.cubicTo(ox + 5 * k, oy + 18 * k, ox + 8 * k, oy + 21 * k, ox + 12 * k, oy + 21 * k)
+        path.cubicTo(ox + 16 * k, oy + 21 * k, ox + 19 * k, oy + 18 * k, ox + 19 * k, oy + 14 * k)
+        path.cubicTo(ox + 19 * k, oy + 9 * k, ox + 16 * k, oy + 3 * k, ox + 12 * k, oy + 3 * k)
+        path.close()
+        canvas.drawPath(path, eggIcon)
+
+        eggLabel.color = if (eggHatching) Pal.ACCENT else Pal.TEXT
+        val base = rect.centerY() - (eggLabel.ascent() + eggLabel.descent()) / 2
+        canvas.drawText(label, ox + icon + gap, base, eggLabel)
     }
 
     private fun drawGrid(canvas: Canvas) {
