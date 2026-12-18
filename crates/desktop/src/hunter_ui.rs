@@ -29,7 +29,7 @@ pub const HUNT_MAX: u32 = u32::MAX;
 const WARN: Color32 = Color32::from_rgb(0xF0, 0xB0, 0x60);
 
 /// Número com separador de milhar do idioma ("4.812" / "4,812").
-fn fmt_int(n: u64) -> String {
+pub(crate) fn fmt_int(n: u64) -> String {
     let sep = if i18n::get() == Lang::En { ',' } else { '.' };
     let digits = n.to_string();
     let mut out = String::new();

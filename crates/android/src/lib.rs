@@ -17,7 +17,7 @@ mod android_impl {
     use auroragba_shiny::games::{self, GameProfile, TargetKind};
     use auroragba_shiny::gfx::RomGfx;
     use auroragba_shiny::lang::Lang;
-    use auroragba_shiny::{CheckResult, Hunter};
+    use auroragba_shiny::{CheckResult, EggCounter, Hunter};
     use jni::objects::{JByteArray, JByteBuffer, JClass, JShortArray, JString};
     use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
     use jni::JNIEnv;
@@ -34,6 +34,7 @@ mod android_impl {
     struct Emu {
         gba: Gba,
         hunter: Hunter,
+        egg_counter: EggCounter,
         hunting: bool,
         profile: Option<&'static GameProfile>,
         target: usize,
@@ -63,6 +64,7 @@ mod android_impl {
             Emu {
                 gba: Gba::new(),
                 hunter: Hunter::new(),
+                egg_counter: EggCounter::default(),
                 hunting: false,
                 profile: None,
                 target: 0,
@@ -166,6 +168,7 @@ mod android_impl {
         // Localiza as tabelas de sprites na ROM (pro painel do hunter).
         emu.rom_gfx = RomGfx::locate(&emu.gba.bus.cartridge.rom);
         emu.hunter = Hunter::new();
+        emu.egg_counter = EggCounter::default();
         emu.hunting = false;
         emu.target = 0;
         log::info!(
@@ -662,6 +665,28 @@ mod android_impl {
                 TargetKind::GameCorner => 4,
                 TargetKind::Egg => 5,
             })
+    }
+
+    /// Passos pra chocar o próximo ovo do time: 0 = chocando agora, -1 = sem ovo
+    /// (ou jogo não suportado). Chamar uma vez por frame.
+    ///
+    /// # Safety
+    /// `handle` válido.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_eggSteps(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) -> jint {
+        let Some(emu) = emu(handle) else {
+            return -1;
+        };
+        let Some(profile) = emu.profile else {
+            return -1;
+        };
+        emu.egg_counter
+            .update(&mut emu.gba, profile)
+            .map_or(-1, |n| n as jint)
     }
 
     /// Moedas do cassino no save carregado (-1 se o jogo não tem ou o save ainda

@@ -22,7 +22,7 @@ pub mod gfx;
 pub mod help;
 pub mod lang;
 
-use games::{Approach, Daycare, GameProfile, HuntMethod, SavedPartyCount, TargetDef};
+use games::{Approach, Daycare, GameProfile, HuntMethod, SaveAddr, TargetDef};
 
 /// Força (em malha fechada) a seleção do inicial pro Poké Ball do alvo.
 ///
@@ -66,9 +66,15 @@ pub fn read_coins(gba: &mut Gba, profile: &GameProfile) -> Option<u16> {
 /// Tamanho do time gravado no save (`SaveBlock1.playerPartyCount`), ou `None`
 /// se o jogo não tem o endereço mapeado ou o valor não faz sentido.
 fn read_saved_party_count(gba: &mut Gba, profile: &GameProfile) -> Option<u8> {
-    let addr = match profile.saved_party_count? {
-        SavedPartyCount::Fixed(addr) => addr,
-        SavedPartyCount::Ptr(ptr, offset) => {
+    let count = read_save_u8(gba, profile.saved_party_count?)?;
+    (count as u32 <= PARTY_SIZE).then_some(count)
+}
+
+/// Lê um byte do SaveBlock1 (`None` se ainda não há save carregado).
+fn read_save_u8(gba: &mut Gba, at: SaveAddr) -> Option<u8> {
+    let addr = match at {
+        SaveAddr::Fixed(addr) => addr,
+        SaveAddr::Ptr(ptr, offset) => {
             let block1 = gba.bus.read_u32(ptr);
             if !(0x0200_0000..0x0204_0000).contains(&block1) {
                 return None;
@@ -76,8 +82,31 @@ fn read_saved_party_count(gba: &mut Gba, profile: &GameProfile) -> Option<u8> {
             block1 + offset
         }
     };
-    let count = gba.bus.read_u8(addr);
-    (count as u32 <= PARTY_SIZE).then_some(count)
+    Some(gba.bus.read_u8(addr))
+}
+
+/// Espécies (índice interno) com Flame Body ou Magma Armor na Gen 3: Magmar,
+/// Slugma, Magcargo, Magby e Camerupt. Todas as habilidades delas valem, então
+/// não é preciso ler qual o Pokémon tem. Tirado da tabela de status da ROM.
+const HATCH_SPECIES: [u16; 5] = [126, 218, 219, 240, 340];
+
+/// Passos que faltam pro próximo ovo do time chocar (`None` sem ovo no time, sem
+/// save carregado ou em jogo não mapeado).
+///
+/// O contador da creche sobe 1 por passo. Quando chega a 255, o ovo com ciclos
+/// perde um (dois com Flame Body/Magma Armor no time, no Emerald) e o que já
+/// está em 0 choca.
+fn egg_steps(gba: &mut Gba, profile: &GameProfile) -> Option<u32> {
+    let counter = u32::from(read_save_u8(gba, profile.egg_step_counter?)?);
+    let party: [Gen3Mon; PARTY_SIZE as usize] =
+        std::array::from_fn(|i| read_mon(gba, profile.player_party + i as u32 * PARTY_SLOT_SIZE));
+    let mons = || party.iter().filter(|m| m.valid);
+    let cycles = mons().filter(|m| m.egg).map(|m| m.friendship).min()?;
+    let faster =
+        profile.hatch_abilities && mons().any(|m| !m.egg && HATCH_SPECIES.contains(&m.species));
+    let rounds = u32::from(cycles).div_ceil(if faster { 2 } else { 1 });
+    let to_next = (254 + 256 - counter) % 256 + 1;
+    Some(to_next + rounds * 256)
 }
 
 fn force_starter_cursor(gba: &mut Gba, profile: &GameProfile, target: &TargetDef) {
@@ -96,6 +125,58 @@ fn force_starter_cursor(gba: &mut Gba, profile: &GameProfile, target: &TargetDef
         return; // menu não está aberto/aceitando direção
     }
     gba.bus.write_u8(menu.cursor_addr, target.cursor.value());
+}
+
+/// Leituras seguidas sem ovo até o contador sumir da tela.
+const EGG_GONE_READS: u32 = 30;
+
+/// Contador de passos pra chocar, pra mostrar na tela: a conta é a do
+/// [`egg_steps`], sem os soluços que ela tem quando lida no meio de um frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EggCounter {
+    shown: Option<u32>,
+    misses: u32,
+}
+
+impl EggCounter {
+    /// Lê o jogo e devolve os passos que faltam; `Some(0)` = chocando agora,
+    /// `None` = sem ovo no time.
+    pub fn update(&mut self, gba: &mut Gba, profile: &GameProfile) -> Option<u32> {
+        self.push(egg_steps(gba, profile))
+    }
+
+    fn push(&mut self, read: Option<u32>) -> Option<u32> {
+        match read {
+            // O jogo decifra o Pokémon no lugar pra regravar os ciclos, e nesse
+            // instante o ovo parece inválido: segura o último valor.
+            None => {
+                self.misses += 1;
+                if self.misses >= EGG_GONE_READS {
+                    self.shown = None;
+                }
+            }
+            // Contador em 255 com 0 ciclos: ou o último desconto acabou de sair
+            // (vem de 257) ou o ovo está chocando (vem de menos de 256).
+            Some(256) if self.shown.is_some_and(|s| s < 256) => {
+                self.misses = 0;
+                self.shown = Some(0);
+            }
+            // O contador já fechou 255, mas o ciclo ainda não foi descontado: a
+            // conta sobe uma volta por um instante. Segura, a não ser que fique.
+            Some(n)
+                if n.is_multiple_of(256)
+                    && self.shown.is_some_and(|s| n > s && n - s < 256)
+                    && self.misses < EGG_GONE_READS =>
+            {
+                self.misses += 1;
+            }
+            some => {
+                self.misses = 0;
+                self.shown = some;
+            }
+        }
+        self.shown
+    }
 }
 
 /// Fórmula shiny da Gen 3.
@@ -156,6 +237,10 @@ pub struct Gen3Mon {
     /// `true` se o checksum confere — ou seja, os dados são reais e frescos
     /// (não lixo de uma tentativa anterior nem memória zerada).
     pub valid: bool,
+    /// `true` se é um ovo.
+    pub egg: bool,
+    /// Amizade; num ovo, os ciclos que faltam pra chocar.
+    pub friendship: u8,
 }
 
 impl Gen3Mon {
@@ -228,12 +313,17 @@ pub fn read_mon(gba: &mut Gba, base: u32) -> Gen3Mon {
     let order = SUBSTRUCT_ORDER[(pid % 24) as usize];
     let growth_slot = order.iter().position(|&t| t == 0).unwrap();
     let species = (words[growth_slot * 3] & 0xFFFF) as u16;
+    let friendship = (words[growth_slot * 3 + 2] >> 8) as u8;
+    let misc_slot = order.iter().position(|&t| t == 3).unwrap();
+    let egg = words[misc_slot * 3 + 1] & (1 << 30) != 0;
 
     Gen3Mon {
         pid,
         otid,
         species,
         valid,
+        egg,
+        friendship,
     }
 }
 
@@ -1414,6 +1504,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1463,6 +1555,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1528,6 +1622,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1587,6 +1683,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1736,6 +1834,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1834,6 +1934,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let target = TargetDef {
@@ -1882,6 +1984,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let target = TargetDef {
@@ -1968,6 +2072,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let target = TargetDef {
@@ -2023,10 +2129,12 @@ mod tests {
             prize_menu: None,
             coins: None,
             quest_log: None,
-            saved_party_count: Some(SavedPartyCount::Ptr(0x0300_0100, 0x34)),
+            saved_party_count: Some(SaveAddr::Ptr(0x0300_0100, 0x34)),
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let target = TargetDef {
@@ -2075,6 +2183,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             targets: &[],
         };
         let target = TargetDef {
@@ -2216,6 +2326,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -2264,6 +2376,8 @@ mod tests {
             player_facing: None,
             tasks: None,
             daycare: None,
+            egg_step_counter: None,
+            hatch_abilities: false,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -2424,6 +2538,73 @@ mod tests {
             h.drive_fish(&mut gba, &profile),
             Some(CheckResult::CannotFish)
         );
+    }
+
+    #[test]
+    fn egg_counter_hides_glitches_and_shows_the_hatch() {
+        let mut c = EggCounter::default();
+        assert_eq!(c.push(None), None);
+        // Ilegível por um instante, no meio do desconto: segura o valor.
+        assert_eq!(c.push(Some(257)), Some(257));
+        assert_eq!(c.push(None), Some(257));
+        assert_eq!(c.push(Some(512)), Some(257), "255 antes do desconto");
+        assert_eq!(c.push(Some(256)), Some(256), "último desconto, não chocou");
+        assert_eq!(c.push(Some(3)), Some(3));
+        // Chocando (o fast-forward pode pular o 1), e continua durante a cena.
+        assert_eq!(c.push(Some(256)), Some(0));
+        assert_eq!(c.push(Some(256)), Some(0));
+        // O ovo virou Pokémon: some depois de algumas leituras.
+        for _ in 1..EGG_GONE_READS {
+            assert_eq!(c.push(None), Some(0));
+        }
+        assert_eq!(c.push(None), None);
+    }
+
+    /// Como o [`write_synthetic_mon`], mas um ovo com `cycles` ciclos.
+    fn write_synthetic_egg(gba: &mut Gba, base: u32, pid: u32, otid: u32, cycles: u8) {
+        write_synthetic_mon(gba, base, pid, otid, 183);
+        let key = pid ^ otid;
+        let order = SUBSTRUCT_ORDER[(pid % 24) as usize];
+        let at = |t: u8| base + 0x20 + order.iter().position(|&x| x == t).unwrap() as u32 * 12;
+        let (growth, misc) = (u32::from(cycles) << 8, 1u32 << 30);
+        gba.bus.write_u32(at(0) + 8, growth ^ key);
+        gba.bus.write_u32(at(3) + 4, misc ^ key);
+        let sum = 183 + (growth & 0xFFFF) + (misc >> 16);
+        gba.bus.write_u16(base + 0x1C, sum as u16);
+    }
+
+    #[test]
+    fn egg_steps_counts_down_to_the_hatch() {
+        let mut gba = Gba::new();
+        let p = *games::detect("BPEE").unwrap();
+        let block1 = 0x0202_5A00;
+        let slot = |i: u32| p.player_party + i * PARTY_SLOT_SIZE;
+        // Sem save carregado, e depois sem ovo no time.
+        assert_eq!(egg_steps(&mut gba, &p), None);
+        gba.bus.write_u32(0x0300_5D8C, block1);
+        write_synthetic_mon(&mut gba, slot(0), 0xAAAA_0001, 0x2222_1111, 334);
+        assert_eq!(egg_steps(&mut gba, &p), None);
+
+        // Save real do usuário: contador 2, 10 ciclos.
+        write_synthetic_egg(&mut gba, slot(1), 0xF8FA_B2B0, 0x1A5B_5015, 10);
+        gba.bus.write_u8(block1 + 0x314C, 2);
+        assert_eq!(egg_steps(&mut gba, &p), Some(2813));
+        // Na virada: 254 → falta 1 passo pro desconto; em 255 falta uma volta.
+        gba.bus.write_u8(block1 + 0x314C, 254);
+        assert_eq!(egg_steps(&mut gba, &p), Some(1 + 2560));
+        gba.bus.write_u8(block1 + 0x314C, 255);
+        assert_eq!(egg_steps(&mut gba, &p), Some(256 + 2560));
+        // Dois ovos: vale o mais perto.
+        write_synthetic_egg(&mut gba, slot(2), 0xF8FA_B2B1, 0x1A5B_5015, 3);
+        assert_eq!(egg_steps(&mut gba, &p), Some(256 + 768));
+        // Magmar no time: 3 ciclos viram 2 descontos, mas só no Emerald.
+        write_synthetic_mon(&mut gba, slot(3), 0xAAAA_0002, 0x2222_1111, 126);
+        assert_eq!(egg_steps(&mut gba, &p), Some(256 + 512));
+        let slow = GameProfile {
+            hatch_abilities: false,
+            ..p
+        };
+        assert_eq!(egg_steps(&mut gba, &slow), Some(256 + 768));
     }
 
     /// Creche sintética no layout do Emerald; devolve o endereço dela.

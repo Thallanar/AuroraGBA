@@ -191,6 +191,7 @@
     <string name="hunt_cannot_walk_msg">Guarda en un lugar con espacio a los lados, lejos de la hierba y los entrenadores, y empieza la caza de nuevo.</string>
     <string name="pip_shiny">¡Shiny!</string>
     <string name="pip_stopped">La caza se detuvo</string>
+    <string name="egg_hatching">¡Eclosionando!</string>
     <string name="hunt_go">Cazar %1$s</string>
     <string name="hunt_label_hunting">Cazando</string>
     <string name="hunt_running">En marcha</string>
@@ -215,6 +216,11 @@
         <item quantity="one">%d juego .gba encontrado</item>
         <item quantity="many">%d juegos .gba encontrados</item>
         <item quantity="other">%d juegos .gba encontrados</item>
+    </plurals>
+    <plurals name="egg_steps">
+        <item quantity="one">%s paso</item>
+        <item quantity="many">%s pasos</item>
+        <item quantity="other">%s pasos</item>
     </plurals>
     <plurals name="states_imported">
         <item quantity="one">%d estado importado de la carpeta</item>

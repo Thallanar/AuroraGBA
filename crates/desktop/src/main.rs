@@ -460,6 +460,9 @@ struct AuroraApp {
     hunting: bool,
     /// Estado do Shiny Hunter.
     hunter: Hunter,
+    /// Passos pra chocar o ovo do time (rodapé).
+    egg_counter: auroragba_shiny::EggCounter,
+    egg_steps: Option<u32>,
     /// Velocidade da caça: frames de emulação por update da UI. 1 = tempo real
     /// (assistível, pra validar que está navegando certo); valores altos = caça
     /// rápida (mas vira um borrão).
@@ -788,6 +791,8 @@ impl AuroraApp {
             selected_target: None,
             hunting: false,
             hunter: Hunter::new(),
+            egg_counter: Default::default(),
+            egg_steps: None,
             hunt_speed: hunter_ui::HUNT_SPEEDS[0],
             audio: audio::AudioOut::new(),
             gfx: None,
@@ -929,6 +934,8 @@ impl AuroraApp {
                 // Shiny Hunter com os endereços certos.
                 let code = self.gba.bus.cartridge.game_code();
                 self.profile = auroragba_shiny::games::detect(&code);
+                self.egg_counter = Default::default();
+                self.egg_steps = None;
                 self.selected_target = None;
                 self.hunt_warning = None;
                 self.hunt_stopped = None;
@@ -1954,6 +1961,10 @@ impl AuroraApp {
 
     /// Rodapé: velocidade, mensagem efêmera e lembrete dos atalhos.
     fn status_bar(&mut self, ctx: &egui::Context) {
+        // Parado, o jogo pode estar no meio de uma escrita: fica o último valor.
+        if let (true, Some(profile)) = (self.running, self.profile) {
+            self.egg_steps = self.egg_counter.update(&mut self.gba, profile);
+        }
         let frame = egui::Frame::none()
             .fill(theme::STATUS_BG)
             .inner_margin(egui::Margin::symmetric(16.0, 0.0));
@@ -1982,6 +1993,26 @@ impl AuroraApp {
                         let (r, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 0.0, egui::Color32::from_rgb(0x33, 0x33, 0x3D));
                     }
+                    if let (true, Some(n)) = (in_game && !self.hunting, self.egg_steps) {
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                            icons::paint(ui.painter(), r, icons::Icon::Egg, theme::ACCENT);
+                            let (txt, color) = match n {
+                                0 => (t("Chocando!", "Hatching!", "¡Eclosionando!").to_string(), theme::ACCENT),
+                                1 => (t("1 passo para chocar", "1 step to hatch", "1 paso para eclosionar").to_string(), theme::TEXT_SOFT),
+                                _ => (
+                                    format!(
+                                        "{} {}",
+                                        hunter_ui::fmt_int(n.into()),
+                                        t("passos para chocar", "steps to hatch", "pasos para eclosionar")
+                                    ),
+                                    theme::TEXT_SOFT,
+                                ),
+                            };
+                            ui.add(small(txt, color));
+                        });
+                    }
                     let msg = match &self.status {
                         Some((msg, at)) if at.elapsed() < STATUS_DURATION => Some(msg.clone()),
                         _ if self.hunting => Some(
@@ -1998,17 +2029,22 @@ impl AuroraApp {
                         ui.add(small(msg, theme::MUTED).truncate(true));
                     }
                     if in_game && !self.hunting {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(small(
-                                t(
-                                    "F5 salvar · F9 carregar · F12 captura · Espaço acelerar · R voltar no tempo",
-                                    "F5 save · F9 load · F12 screenshot · Space fast forward · R rewind",
-                                    "F5 guardar · F9 cargar · F12 captura · Espacio acelerar · R retroceder",
-                                )
-                                .to_string(),
-                                theme::FAINT,
-                            ));
-                        });
+                        let hints = t(
+                            "F5 salvar · F9 carregar · F12 captura · Espaço acelerar · R voltar no tempo",
+                            "F5 save · F9 load · F12 screenshot · Space fast forward · R rewind",
+                            "F5 guardar · F9 cargar · F12 captura · Espacio acelerar · R retroceder",
+                        );
+                        // Janela estreita: sem espaço, os atalhos somem antes do resto.
+                        let width = ui
+                            .painter()
+                            .layout_no_wrap(hints.to_owned(), theme::regular(12.0), theme::FAINT)
+                            .size()
+                            .x;
+                        if width <= ui.available_width() {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add(small(hints.to_string(), theme::FAINT));
+                            });
+                        }
                     }
                 });
             });

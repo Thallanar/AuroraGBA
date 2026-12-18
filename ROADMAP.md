@@ -230,15 +230,17 @@ auroragba/
       que não lança (não registrada, longe da água) para a caça com aviso.
       Validado sem interface no save real do Emerald (Super Rod, 8 tentativas
       encadeadas); FR/LG e R/S pela assinatura na ROM, falta caça em jogo.
-- [ ] **Contador de passos pra chocar ovo** (planejado em 13/dez, não iniciado).
-      Passos exatos = ciclos do ovo × 256 + o que falta do ciclo atual. Os
-      ciclos ficam no campo de amizade do ovo no time (Growth); o ciclo atual é
-      o `stepCounter` (u8) da creche no SaveBlock1, e o jogo desconta um ciclo
-      quando ele chega a 255 (no Emerald, Flame Body/Magma Armor no time
-      descontam 2). Mostrar só com ovo no time, o mais perto de chocar: selo
-      discreto na barra de status (desktop) e num canto do topo da tela do
-      jogo (Android — desenhar antes de codar). Falta mapear o `stepCounter`
-      na RAM de R/S e FR/LG com saves reais (no Emerald, SaveBlock1 +0x314C).
+- [X] **Contador de passos pra chocar ovo** (0.82.1) — `EggCounter` no crate
+      `shiny`, nos cinco jogos. Aparece só com ovo no time (o mais perto de
+      chocar) e some durante a caça: rodapé no desktop; no Android, selo embaixo
+      da tela do jogo no retrato e embaixo do Menu na paisagem (acompanha o
+      Menu no editor de layout). Passos = o que falta pro
+      `stepCounter` da creche chegar a 255 + ciclos do ovo × 256 (no Emerald,
+      Flame Body/Magma Armor no time descontam 2 por vez). O contador foi achado
+      andando nos saves reais: Emerald SaveBlock1 +0x314C, FR/LG +0x309A, R/S
+      0x020287EA. Validado chocando ovos sem interface no passo exato: Emerald
+      (com e sem Flame Body), FireRed, LeafGreen e Sapphire. No Ruby, só o
+      endereço foi conferido (7 passos).
 - [~] **Caça de ovo** (`HuntMethod::DaycareEgg`) — **Emerald pronto** (0.80.1),
       faltam R/S e FR/LG. O momento do PID muda por jogo, e o plano de 13/dez
       estava com os jogos trocados:

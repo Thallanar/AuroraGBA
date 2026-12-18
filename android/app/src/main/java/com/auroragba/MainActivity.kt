@@ -208,6 +208,8 @@ class MainActivity : Activity(), Host {
     private var settings: SettingsScreen? = null
     private var layoutEditor: LayoutEditor? = null
     private var states: StatesScreen? = null
+    // Último valor do contador de passos do ovo mostrado (thread GL; -1 = sem ovo).
+    @Volatile private var eggSteps = -1
     // Nome da ROM carregada (sem `.gba`), pro cabeçalho do menu.
     private var currentRomName: String? = null
 
@@ -1325,6 +1327,7 @@ class MainActivity : Activity(), Host {
         L10n.save(this, tag)
         l10n = L10n.context(this, tag)
         huntViews.relabel()
+        showEggSteps(eggSteps)
         if (hunting) updateHuntViews()
         // Nomes dos alvos e a ajuda vêm do Rust, no idioma pedido.
         glView.queueEvent { if (romLoaded) loadHuntInfo() }
@@ -1946,6 +1949,23 @@ class MainActivity : Activity(), Host {
         Log.i(TAG, "shiny hunter: $huntGameName, $n alvos ($lang)")
     }
 
+    /** Lê o contador de passos do ovo e atualiza o selo da tela quando muda. */
+    private fun publishEggSteps() {
+        val n = NativeBridge.eggSteps(handle)
+        if (n == eggSteps) return
+        eggSteps = n
+        runOnUiThread { showEggSteps(n) }
+    }
+
+    private fun showEggSteps(n: Int) {
+        controls.eggHatching = n == 0
+        controls.eggText = when {
+            n < 0 -> null
+            n == 0 -> tr(R.string.egg_hatching)
+            else -> l10n.resources.getQuantityString(R.plurals.egg_steps, n, count(n.toLong()))
+        }
+    }
+
     /** Copia as stats da caça (Hunter) pros campos voláteis lidos pela UI. */
     private fun publishHuntStats() {
         statAttempts = NativeBridge.huntAttempts(handle)
@@ -2433,6 +2453,7 @@ class MainActivity : Activity(), Host {
                     visibleCostNanos = ema(visibleCostNanos, System.nanoTime() - t0)
                     ran++
                     frames += ran
+                    publishEggSteps()
                     // "Cruzou um múltiplo": com ran > 1 o == 0 podia nunca bater.
                     if (frames % FLUSH_EVERY_FRAMES < ran) flushBackup()
                 }

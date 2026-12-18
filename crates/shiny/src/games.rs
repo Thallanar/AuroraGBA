@@ -134,10 +134,10 @@ pub struct Daycare {
     pub map_callback: u32,
 }
 
-/// Endereço do `playerPartyCount` dentro do SaveBlock1 (ver
-/// [`GameProfile::saved_party_count`]).
+/// Onde fica um byte do SaveBlock1 (ver [`GameProfile::saved_party_count`] e
+/// [`GameProfile::egg_step_counter`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SavedPartyCount {
+pub enum SaveAddr {
     /// SaveBlock1 em endereço fixo (Ruby/Sapphire).
     Fixed(u32),
     /// SaveBlock1 atrás de um ponteiro (Emerald, FR/LG): `(ponteiro, offset)`.
@@ -311,7 +311,7 @@ pub struct GameProfile {
     /// zero, no inicial do FR/LG, em que o próprio presente é o 1º Pokémon a
     /// aparecer no time. `None` = não mapeado (a caça supõe que o time do save
     /// não está vazio).
-    pub saved_party_count: Option<SavedPartyCount>,
+    pub saved_party_count: Option<SaveAddr>,
     /// Byte da direção que o jogador encara: `facingDirection` (nibble baixo;
     /// 1 ▼, 2 ▲, 3 ◄, 4 ►) do `ObjectEvent` do jogador (slot 0 de
     /// `gObjectEvents`, campo em +0x18). A caça de selvagem nunca toca a direção
@@ -327,6 +327,13 @@ pub struct GameProfile {
     /// Creche, pra caça de ovo. `None` = sem caça de ovo (em R/S e FR/LG o ovo
     /// funciona de outro jeito: ver o ROADMAP).
     pub daycare: Option<Daycare>,
+    /// Contador de passos da creche (`DayCare.stepCounter`, u8): sobe 1 a cada
+    /// passo, com ou sem Pokémon na creche, e ao chegar em 255 o jogo desconta um
+    /// ciclo dos ovos do time. Achado nos saves reais, andando (ver
+    /// [`crate::EggCounter`]).
+    pub egg_step_counter: Option<SaveAddr>,
+    /// Flame Body/Magma Armor no time descontam 2 ciclos por vez (só no Emerald).
+    pub hatch_abilities: bool,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -372,7 +379,7 @@ const EMERALD: GameProfile = GameProfile {
     coins: None,
     quest_log: None,
     // pokeemerald: gSaveBlock1Ptr; playerPartyCount em +0x234 (depois do mapView).
-    saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5D8C, 0x234)),
+    saved_party_count: Some(SaveAddr::Ptr(0x0300_5D8C, 0x234)),
     // pokeemerald: gObjectEvents 0x02037350 + 0x18; conferido girando no save.
     player_facing: Some(0x0203_7368),
     // pokeemerald: gTasks (é a mesma base do cursor do inicial, 0x03005E08 - 8).
@@ -383,6 +390,8 @@ const EMERALD: GameProfile = GameProfile {
         block2_ptr: 0x0300_5D90,
         map_callback: 0x0300_22C0,
     }),
+    egg_step_counter: Some(SaveAddr::Ptr(0x0300_5D8C, 0x314C)),
+    hatch_abilities: true,
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -665,11 +674,13 @@ const RUBY: GameProfile = GameProfile {
     coins: None,
     quest_log: None,
     // pokeruby: gSaveBlock1 fixo em 0x02025734; playerPartyCount em +0x234.
-    saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
+    saved_party_count: Some(SaveAddr::Fixed(0x0202_5968)),
     // pokeruby: gMapObjects 0x030048A0 + 0x18; conferido girando no save.
     player_facing: Some(0x0300_48B8),
     tasks: Some(RS_TASKS),
     daycare: None,
+    egg_step_counter: Some(SaveAddr::Fixed(0x0202_87EA)),
+    hatch_abilities: false,
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -704,11 +715,13 @@ const SAPPHIRE: GameProfile = GameProfile {
     prize_menu: None,
     coins: None,
     quest_log: None,
-    saved_party_count: Some(SavedPartyCount::Fixed(0x0202_5968)),
+    saved_party_count: Some(SaveAddr::Fixed(0x0202_5968)),
     // Igual ao Ruby (conferido no Sapphire rev 2).
     player_facing: Some(0x0300_48B8),
     tasks: Some(RS_TASKS),
     daycare: None,
+    egg_step_counter: Some(SaveAddr::Fixed(0x0202_87EA)),
+    hatch_abilities: false,
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -945,12 +958,14 @@ const FIRERED: GameProfile = GameProfile {
     // frames depois de ela começar a encerra (~140 frames a menos por tentativa).
     quest_log: Some(0x0203_1DD8),
     // pokefirered: gSaveBlock1Ptr; playerPartyCount em +0x34 (sem mapView).
-    saved_party_count: Some(SavedPartyCount::Ptr(0x0300_5008, 0x34)),
+    saved_party_count: Some(SaveAddr::Ptr(0x0300_5008, 0x34)),
     // pokefirered: gObjectEvents 0x02036E38 + 0x18; conferido no FR e no LG.
     player_facing: Some(0x0203_6E50),
     // pokefirered: gTasks — o mesmo valor está no literal pool da Task_Fishing.
     tasks: Some(0x0300_5090),
     daycare: None,
+    egg_step_counter: Some(SaveAddr::Ptr(0x0300_5008, 0x309A)),
+    hatch_abilities: false,
     targets: FIRERED_TARGETS,
 };
 

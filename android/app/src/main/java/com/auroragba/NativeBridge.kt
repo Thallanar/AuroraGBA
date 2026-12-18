@@ -129,6 +129,12 @@ object NativeBridge {
     const val HUNT_DAYCARE_EMPTY = 6
     const val HUNT_CANNOT_WALK = 7
 
+    /**
+     * Passos pra chocar o próximo ovo do time: 0 = chocando agora, -1 = sem ovo
+     * (ou jogo não suportado). Chamar uma vez por frame, na thread GL.
+     */
+    external fun eggSteps(handle: Long): Int
+
     /** Moedas do cassino no save carregado (-1 se indisponível). */
     external fun huntCoins(handle: Long): Int
 

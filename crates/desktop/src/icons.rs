@@ -18,6 +18,7 @@ pub enum Icon {
     File,
     Close,
     Back,
+    Egg,
 }
 
 /// Desenha `icon` centralizado em `rect` com a cor `color`.
@@ -148,6 +149,22 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(6.0, 6.0), (18.0, 18.0)]);
             line(&[(18.0, 6.0), (6.0, 18.0)]);
         }
+        Icon::Egg => closed(&[
+            (12.0, 3.0),
+            (9.0, 4.7),
+            (6.7, 8.2),
+            (5.2, 12.0),
+            (5.1, 15.0),
+            (6.4, 18.2),
+            (9.0, 20.3),
+            (12.0, 21.0),
+            (15.0, 20.3),
+            (17.6, 18.2),
+            (18.9, 15.0),
+            (18.8, 12.0),
+            (17.3, 8.2),
+            (15.0, 4.7),
+        ]),
         Icon::Back => line(&[(15.0, 6.0), (9.0, 12.0), (15.0, 18.0)]),
     }
 }
