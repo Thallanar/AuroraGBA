@@ -2,8 +2,10 @@ package com.auroragba
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -18,9 +20,12 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Rational
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -158,6 +163,10 @@ class MainActivity : Activity(), Host {
         // Com o orçamento barrando todos os extras, a estimativa do custo de um
         // extra cai 1/N por draw (~0,4 s pra cair à metade) até ele voltar a caber.
         const val FF_PROBE_DECAY = 32L
+        // Proporção da janela flutuante: jogo em 3:2 + a faixa embaixo.
+        const val PIP_W = 204
+        const val PIP_GAME_H = 136
+        const val PIP_STRIP_H = 28
         // Slots de save state em disco (`<code>.ss1`..`.ss8`), igual ao desktop.
         const val SAVE_SLOTS = 8
         val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
@@ -322,6 +331,24 @@ class MainActivity : Activity(), Host {
 
     // Vistas da caça (painel do retrato, sobreposição da paisagem, aviso de shiny).
     private lateinit var huntViews: HuntViews
+
+    // ── Janela flutuante da caça (picture-in-picture) ─────────────────────────
+    // Minimizar com uma caça rodando vira uma janelinha e a caça segue. Sem caça,
+    // sem suporte ou no Android 7, minimizar pausa.
+    private lateinit var pipStrip: PipStrip
+    private val pipSupported by lazy {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
+    // Na janelinha agora (lido pela thread GL, que preenche a janela toda).
+    @Volatile private var inPip = false
+    // A caça parou por falta de preparo com a janela aberta: congela a imagem.
+    @Volatile private var pipFrozen = false
+    private var resumed = false
+    // Emulação suspensa pelo ciclo de vida (app fora da tela).
+    private var suspended = false
+    // Avisos da caça que chegaram na janelinha, mostrados na volta à tela cheia.
+    private var onFullScreen: (() -> Unit)? = null
     // Tela de escolha de alvo / aviso de time cheio abertos (mantêm a pausa).
     private var hunterOpen = false
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -386,6 +413,8 @@ class MainActivity : Activity(), Host {
             onStop = { pendingHuntStop.set(true) }
             onSaveState = { openStates(load = false) }
         }
+
+        pipStrip = PipStrip(this, this)
 
         // Monta o layout conforme a orientação atual (rebuild em rotação).
         applyLayout()
@@ -666,6 +695,10 @@ class MainActivity : Activity(), Host {
      * vivos na rotação (a Activity não recria, graças ao `configChanges`).
      */
     private fun applyLayout() {
+        if (inPip) {
+            applyPipLayout()
+            return
+        }
         portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         controls.portrait = portrait
         // Solta as views dos pais antigos antes de re-parentar.
@@ -706,6 +739,87 @@ class MainActivity : Activity(), Host {
         refreshHuntViews()
     }
 
+    /** Conteúdo da janela flutuante: o jogo e a faixa embaixo, mais nada. */
+    private fun applyPipLayout() {
+        if (pipStrip.parent != null && glView.parent === pipStrip.parent) return
+        for (v in listOf<View>(glView, pipStrip)) (v.parent as? ViewGroup)?.removeView(v)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(glView, LinearLayout.LayoutParams(MATCH, 0, PIP_GAME_H.toFloat()))
+        col.addView(pipStrip, LinearLayout.LayoutParams(MATCH, 0, PIP_STRIP_H.toFloat()))
+        setContentView(col)
+    }
+
+    /**
+     * Diz ao sistema o formato da janela e, no Android 12+, se deve entrar nela
+     * sozinho ao sair do app (só com caça rodando). Antes do 12 quem entra é o
+     * [onUserLeaveHint].
+     */
+    private fun updatePipParams() {
+        if (!pipSupported || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            setPictureInPictureParams(pipParams())
+        } catch (e: Exception) {
+            Log.w(TAG, "janela flutuante indisponível: $e")
+        }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.O)
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(PIP_W, PIP_GAME_H + PIP_STRIP_H))
+        .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(hunting) }
+        .build()
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!hunting || !pipSupported) return
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
+            try {
+                enterPictureInPictureMode(pipParams())
+            } catch (e: Exception) {
+                // O usuário pode desligar o recurso nas configurações do Android.
+                Log.w(TAG, "janela flutuante recusada: $e")
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (inPip) {
+            pipStrip.showHunting(currentTargetName, count(statAttempts))
+        } else {
+            pipFrozen = false
+        }
+        applyAudioGain()
+        applyLayout()
+        flushFullScreen()
+    }
+
+    /** Roda [action] já, ou na volta à tela cheia se a caça está na janelinha. */
+    private fun whenFullScreen(action: () -> Unit) {
+        onFullScreen = action
+        flushFullScreen()
+    }
+
+    private fun flushFullScreen() {
+        if (inPip || !resumed) return
+        onFullScreen?.let { onFullScreen = null; it() }
+    }
+
+    /** Três pulsos: o shiny apareceu na janelinha, com o usuário em outro app. */
+    private fun vibrateFound() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 250, 150, 250, 150, 500), -1),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build(),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "sem vibração: $e")
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyLayout()
@@ -724,24 +838,52 @@ class MainActivity : Activity(), Host {
         if (hunting) updateHuntViews()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Na janelinha não há onResume: quem retoma (ex.: religar a tela) é aqui.
+        resumeEmulation()
+    }
+
     override fun onResume() {
         super.onResume()
-        glView.onResume()
-        if (!menuPaused) audio?.play()
+        resumed = true
+        resumeEmulation()
         getSystemService(android.hardware.input.InputManager::class.java)
             ?.registerInputDeviceListener(inputDeviceListener, uiHandler)
         updatePadHidden()
+        flushFullScreen()
     }
 
     override fun onPause() {
         super.onPause()
+        resumed = false
+        // Com a caça indo pra janelinha o app segue visível: quem suspende é o
+        // onStop (janela fechada ou tela do celular apagada).
+        if (!inPip && !(hunting && pipSupported)) suspendEmulation()
+        getSystemService(android.hardware.input.InputManager::class.java)
+            ?.unregisterInputDeviceListener(inputDeviceListener)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        suspendEmulation()
+    }
+
+    private fun suspendEmulation() {
+        if (suspended) return
+        suspended = true
         // Garante a gravação do .sav ao sair (a fila do GL é drenada na thread do
         // ponteiro); o flush periódico é a rede de segurança.
         glView.queueEvent { flushBackup() }
         audio?.pause()
         glView.onPause()
-        getSystemService(android.hardware.input.InputManager::class.java)
-            ?.unregisterInputDeviceListener(inputDeviceListener)
+    }
+
+    private fun resumeEmulation() {
+        if (!suspended) return
+        suspended = false
+        glView.onResume()
+        if (!menuPaused) audio?.play()
     }
 
     override fun onDestroy() {
@@ -1287,12 +1429,12 @@ class MainActivity : Activity(), Host {
     }
 
     /**
-     * Ganho do AudioTrack conforme as Configurações: mudo se o som está
-     * desligado ou se a velocidade acelerada está ligada e configurada como
+     * Ganho do AudioTrack conforme as Configurações: mudo na janela flutuante, se
+     * o som está desligado ou se a velocidade acelerada está ligada e configurada como
      * muda. O áudio continua sendo escrito (o `write` bloqueante é o pacing).
      */
     private fun applyAudioGain() {
-        val mute = !soundOnPref || (ffMutedPref && ffSpeed > 1)
+        val mute = inPip || !soundOnPref || (ffMutedPref && ffSpeed > 1)
         audio?.setVolume(if (mute) 0f else volumePref / 100f)
     }
 
@@ -1533,6 +1675,7 @@ class MainActivity : Activity(), Host {
             minimumFractionDigits = 1
             maximumFractionDigits = 1
         }.format(prob)
+        if (inPip) pipStrip.showHunting(currentTargetName, count(statAttempts))
         // Sem sprite (selvagem antes do 1º encontro) limpa a imagem, em vez de
         // deixar a da caça anterior.
         huntViews.update(
@@ -1570,12 +1713,14 @@ class MainActivity : Activity(), Host {
     }
 
     private fun startHuntUI() {
+        updatePipParams()
         refreshHuntViews()
         uiHandler.removeCallbacks(huntStatsUpdater)
         uiHandler.post(huntStatsUpdater)
     }
 
     private fun stopHuntUI() {
+        updatePipParams()
         uiHandler.removeCallbacks(huntStatsUpdater)
         refreshHuntViews()
     }
@@ -1830,7 +1975,11 @@ class MainActivity : Activity(), Host {
         val name = currentTargetName
         runOnUiThread {
             stopHuntUI()
-            huntViews.showFound(name, count(n))
+            if (inPip) {
+                pipStrip.showFound(count(n))
+                vibrateFound()
+            }
+            whenFullScreen { huntViews.showFound(name, count(n)) }
         }
     }
 
@@ -1842,11 +1991,25 @@ class MainActivity : Activity(), Host {
         hunting = false
         val name = currentTargetName
         runOnUiThread {
-            stopHuntUI()
-            pauseForMenu()
-            hunterOpen = true
-            PartyFullScreen(this, this, name).show()
+            huntBlocked {
+                pauseForMenu()
+                hunterOpen = true
+                PartyFullScreen(this, this, name).show()
+            }
         }
+    }
+
+    /**
+     * A caça parou por falta de preparo: [explain] abre o aviso. Na janelinha, a
+     * imagem congela com a faixa laranja e o aviso espera a volta à tela cheia.
+     */
+    private fun huntBlocked(explain: () -> Unit) {
+        stopHuntUI()
+        if (inPip) {
+            pipFrozen = true
+            pipStrip.showStopped()
+        }
+        whenFullScreen(explain)
     }
 
     /** Prêmio do cassino sem moedas: a caça parou; explica quanto falta. */
@@ -1856,12 +2019,13 @@ class MainActivity : Activity(), Host {
         val price = NativeBridge.huntPrice(handle, currentTargetIndex)
         val coins = NativeBridge.huntCoins(handle).coerceAtLeast(0)
         runOnUiThread {
-            stopHuntUI()
-            AlertDialog.Builder(this)
-                .setTitle(tr(R.string.hunt_no_coins_title))
-                .setMessage(tr(R.string.hunt_no_coins_msg, name, price, coins))
-                .setPositiveButton(tr(R.string.ok), null)
-                .show()
+            huntBlocked {
+                AlertDialog.Builder(this)
+                    .setTitle(tr(R.string.hunt_no_coins_title))
+                    .setMessage(tr(R.string.hunt_no_coins_msg, name, price, coins))
+                    .setPositiveButton(tr(R.string.ok), null)
+                    .show()
+            }
         }
     }
 
@@ -1869,12 +2033,13 @@ class MainActivity : Activity(), Host {
     private fun onHuntBlocked(title: Int, message: Int) {
         hunting = false
         runOnUiThread {
-            stopHuntUI()
-            AlertDialog.Builder(this)
-                .setTitle(tr(title))
-                .setMessage(tr(message))
-                .setPositiveButton(tr(R.string.ok), null)
-                .show()
+            huntBlocked {
+                AlertDialog.Builder(this)
+                    .setTitle(tr(title))
+                    .setMessage(tr(message))
+                    .setPositiveButton(tr(R.string.ok), null)
+                    .show()
+            }
         }
     }
 
@@ -2123,6 +2288,13 @@ class MainActivity : Activity(), Host {
             val s = maxOf(1, minOf(width / W, height / H))
             vw = W * s
             vh = H * s
+            if (inPip) {
+                // Janelinha: preenche tudo. O múltiplo inteiro deixaria uma moldura
+                // preta grande numa janela desse tamanho.
+                val fit = minOf(width.toFloat() / W, height.toFloat() / H)
+                vw = (W * fit).toInt()
+                vh = (H * fit).toInt()
+            }
             surfaceW = width
             surfaceH = height
             GLES20.glViewport((width - vw) / 2, (height - vh) / 2, vw, vh)
@@ -2201,7 +2373,7 @@ class MainActivity : Activity(), Host {
 
             // Menu/Configurações abertos: não emula (a textura guarda o último
             // frame); a caça segue rodando, ela tem a tela dela.
-            val frozen = menuPaused && !hunting
+            val frozen = (menuPaused || pipFrozen) && !hunting
             if (romLoaded && !frozen) {
                 if (hunting) {
                     // O Hunter dirige os inputs e roda os frames por dentro; só

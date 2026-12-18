@@ -41,6 +41,11 @@ class Ui(val ctx: Context) {
 
     fun dp(v: Int) = (v * density).toInt()
 
+    fun oval(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+    }
+
     fun rounded(color: Int, radiusDp: Int, stroke: Int? = null, strokeDp: Int = 1): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
