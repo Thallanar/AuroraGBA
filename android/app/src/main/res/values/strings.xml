@@ -182,6 +182,14 @@
     <string name="hunt_no_coins_msg">%1$s costs %2$d coins and the save has %3$d. Get more coins, save in front of the counter and start again.</string>
     <string name="hunt_cannot_fish_title">The rod didn\'t cast</string>
     <string name="hunt_cannot_fish_msg">Register a rod on SELECT, stand facing the water, close any open message and start the hunt again.</string>
+    <string name="hunt_group_egg">Day Care</string>
+    <string name="hunt_egg_tip">With two Pokémon at the Day Care and no egg waiting, save somewhere with room to walk sideways. If it finds a shiny, get the egg from the old man.</string>
+    <string name="hunt_egg_waiting_title">There\'s already an egg at the Day Care</string>
+    <string name="hunt_egg_waiting_msg">Resetting won\'t change whether it\'s shiny. Take it or turn it down, save with no egg waiting and start the hunt again.</string>
+    <string name="hunt_daycare_empty_title">The Day Care needs two Pokémon</string>
+    <string name="hunt_daycare_empty_msg">Leave the parents there, save and start the hunt again.</string>
+    <string name="hunt_cannot_walk_title">Your character couldn\'t walk</string>
+    <string name="hunt_cannot_walk_msg">Save somewhere with room to the sides, away from grass and trainers, and start the hunt again.</string>
     <string name="hunt_go">Hunt %1$s</string>
     <string name="hunt_label_hunting">Hunting</string>
     <string name="hunt_running">Running</string>

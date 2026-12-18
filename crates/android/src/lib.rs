@@ -640,7 +640,7 @@ mod android_impl {
     }
 
     /// Grupo do alvo `i` na tela de escolha: 0 lendário, 1 inicial, 2 presente,
-    /// 3 selvagem (-1 se fora do intervalo).
+    /// 3 selvagem, 4 cassino, 5 ovo (-1 se fora do intervalo).
     ///
     /// # Safety
     /// `handle` válido.
@@ -660,6 +660,7 @@ mod android_impl {
                 TargetKind::Gift => 2,
                 TargetKind::Wild => 3,
                 TargetKind::GameCorner => 4,
+                TargetKind::Egg => 5,
             })
     }
 
@@ -866,6 +867,18 @@ mod android_impl {
                 emu.hunting = false;
                 HUNT_CANNOT_FISH
             }
+            CheckResult::EggWaiting => {
+                emu.hunting = false;
+                HUNT_EGG_WAITING
+            }
+            CheckResult::DaycareEmpty => {
+                emu.hunting = false;
+                HUNT_DAYCARE_EMPTY
+            }
+            CheckResult::CannotWalk => {
+                emu.hunting = false;
+                HUNT_CANNOT_WALK
+            }
             CheckResult::NotReady | CheckResult::NotShiny => HUNT_CONTINUE,
         }
     }
@@ -876,6 +889,9 @@ mod android_impl {
     const HUNT_PARTY_FULL: jint = 2;
     const HUNT_NOT_ENOUGH_COINS: jint = 3;
     const HUNT_CANNOT_FISH: jint = 4;
+    const HUNT_EGG_WAITING: jint = 5;
+    const HUNT_DAYCARE_EMPTY: jint = 6;
+    const HUNT_CANNOT_WALK: jint = 7;
 
     /// Número de tentativas (resets) da caça atual.
     ///

@@ -22,7 +22,7 @@ pub mod gfx;
 pub mod help;
 pub mod lang;
 
-use games::{Approach, GameProfile, HuntMethod, SavedPartyCount, TargetDef};
+use games::{Approach, Daycare, GameProfile, HuntMethod, SavedPartyCount, TargetDef};
 
 /// Força (em malha fechada) a seleção do inicial pro Poké Ball do alvo.
 ///
@@ -259,6 +259,13 @@ pub enum CheckResult {
     /// está de frente pra água ou há uma mensagem aberta), ou a `Task_Fishing`
     /// não foi achada na ROM. A caça para e explica o preparo.
     CannotFish,
+    /// Ovo: já há um ovo esperando na creche. O PID dele está decidido e gravado
+    /// no save, então resetar não adianta: a caça para e pede pra resolver o ovo.
+    EggWaiting,
+    /// Ovo: a creche não tem dois Pokémon.
+    DaycareEmpty,
+    /// Ovo: o personagem não sai do lugar (sem espaço, batalha, mensagem).
+    CannotWalk,
 }
 
 /// Driver da caça. Mantém o estado entre tentativas para a UI exibir.
@@ -324,6 +331,67 @@ pub struct Hunter {
     fish_misses: u32,
     /// Pesca: o A foi tocado no frame anterior (o jogo só aceita uma borda).
     fish_a_last: bool,
+    /// Ovo: estado da tentativa em andamento.
+    egg: EggRun,
+}
+
+/// Estado de uma tentativa da caça de ovo ([`HuntMethod::DaycareEgg`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct EggRun {
+    /// Frames desde que o mapa carregou.
+    map_frames: u32,
+    /// Contador de passos da creche no último frame.
+    steps: u32,
+    /// Já andou ao menos um passo nesta tentativa.
+    walked: bool,
+    /// Frames desde o último passo contado.
+    idle: u32,
+    /// Direção atual (índice em [`EGG_DIRS`]).
+    dir: usize,
+    /// Frames desde a última troca de direção.
+    dir_frames: u32,
+}
+
+// ──────────────────────────── Ovo da creche ──────────────────────────────
+
+/// Bytes de um pai na creche (`struct DaycareMon`).
+const DAYCARE_MON_SIZE: u32 = 0x8C;
+/// Offset dos passos do 2º pai (o contador que decide quando tentar o ovo).
+const DAYCARE_STEPS: u32 = 2 * DAYCARE_MON_SIZE - 4;
+/// Offset do PID do ovo esperando (`offspringPersonality`; 0 = sem ovo).
+const DAYCARE_EGG_PID: u32 = 2 * DAYCARE_MON_SIZE;
+/// Ordem das direções da caminhada, em pares opostos (`i ^ 1`): depois de um
+/// passo, volta pro tile de onde saiu, que com certeza está livre.
+const EGG_DIRS: [Button; 4] = [Button::Right, Button::Left, Button::Up, Button::Down];
+/// Frames com o mapa carregado antes de ler a creche: ao continuar o save, o
+/// SaveBlock1 muda de lugar e por um frame o ponteiro aponta pra lixo.
+const EGG_SETTLE_FRAMES: u32 = 30;
+/// Frames sem dar um passo até tentar a próxima direção.
+const EGG_BLOCKED_FRAMES: u32 = 40;
+/// Frames sem dar um passo até desistir. Folgado: uma ligação do PokéNav trava o
+/// personagem até o texto acabar.
+const EGG_STUCK_FRAMES: u32 = 1800;
+
+/// O que a creche tem agora.
+#[derive(Debug, Clone, Copy)]
+struct DaycareState {
+    parents: bool,
+    steps: u32,
+    egg_pid: u32,
+}
+
+/// Lê a creche do save carregado (`None` se ainda não há save na RAM).
+fn read_daycare(gba: &mut Gba, dc: &Daycare) -> Option<DaycareState> {
+    let block1 = gba.bus.read_u32(dc.block1_ptr);
+    if !(0x0200_0000..0x0204_0000).contains(&block1) {
+        return None;
+    }
+    let base = block1 + dc.offset;
+    Some(DaycareState {
+        parents: (0..2).all(|i| read_mon(gba, base + i * DAYCARE_MON_SIZE).valid),
+        steps: gba.bus.read_u32(base + DAYCARE_STEPS),
+        egg_pid: gba.bus.read_u32(base + DAYCARE_EGG_PID),
+    })
 }
 
 // ─────────────────────────────── Pesca ───────────────────────────────────
@@ -582,6 +650,7 @@ impl Hunter {
             fish_idle: 0,
             fish_misses: 0,
             fish_a_last: false,
+            egg: EggRun::default(),
         };
         // Sorteia a seed da 1ª tentativa já no boot (a 1ª caça não passa por
         // soft_reset antes do primeiro encontro).
@@ -729,6 +798,7 @@ impl Hunter {
         self.gift_baseline = None;
         self.prize_tap = None;
         self.recap_seen = None;
+        self.egg = EggRun::default();
         self.reroll_seed();
     }
 
@@ -845,16 +915,17 @@ impl Hunter {
         if !target_mon.valid {
             return CheckResult::NotReady;
         }
-        // Encontro real → conta como uma tentativa.
-        self.attempts += 1;
-
         // TID/SID do JOGADOR vêm do OT ID do líder do seu time.
-        let player = read_mon(gba, profile.player_party);
-        let (tid, sid) = (player.tid(), player.sid());
+        let otid = read_mon(gba, profile.player_party).otid;
+        self.judge(target, target_mon.pid, target_mon.species, otid)
+    }
 
-        self.last_pid = target_mon.pid;
-        self.last_species = target_mon.species;
-        self.last_shiny_value = shiny_value(target_mon.pid, tid, sid);
+    /// Conta a tentativa e aplica a fórmula shiny ao PID. Atualiza o estado pra UI.
+    fn judge(&mut self, target: &TargetDef, pid: u32, species: u16, otid: u32) -> CheckResult {
+        self.attempts += 1;
+        self.last_pid = pid;
+        self.last_species = species;
+        self.last_shiny_value = shiny_value(pid, otid as u16, (otid >> 16) as u16);
 
         // Recorde de "quão perto" — menor valor já visto e em que tentativa.
         if self.last_shiny_value < self.best_shiny_value {
@@ -868,7 +939,7 @@ impl Hunter {
                 "✨ SHINY {} após {} tentativas! PID={:08X}",
                 target.name,
                 self.attempts,
-                target_mon.pid
+                pid
             );
             CheckResult::Shiny
         } else {
@@ -896,6 +967,9 @@ impl Hunter {
         }
         if matches!(target.method, HuntMethod::WildSpin | HuntMethod::Fishing) {
             return self.wild_tick(gba, profile, target, batch);
+        }
+        if target.method == HuntMethod::DaycareEgg {
+            return self.egg_tick(gba, profile, target, batch);
         }
 
         for _ in 0..batch {
@@ -1017,6 +1091,108 @@ impl Hunter {
             }
         }
         CheckResult::NotReady
+    }
+
+    /// Passo da caça de **ovo** ([`HuntMethod::DaycareEgg`]): do título ao mapa
+    /// com A; no mapa, anda pra lá e pra cá até o contador da creche fechar 255,
+    /// quando o jogo sorteia se nasce um ovo. Nasceu ⇒ checa o PID; não nasceu ⇒
+    /// reseta sem contar tentativa (andar mais 256 passos custa mais que o boot).
+    fn egg_tick(
+        &mut self,
+        gba: &mut Gba,
+        profile: &GameProfile,
+        target: &TargetDef,
+        batch: u32,
+    ) -> CheckResult {
+        let Some(dc) = profile.daycare else {
+            return CheckResult::DaycareEmpty;
+        };
+        for _ in 0..batch {
+            self.maybe_inject_seed(gba, profile);
+            // Com o mapa carregado, nada de A: ele falaria com quem está em frente.
+            let on_map = gba.bus.read_u32(dc.map_callback) != 0;
+            if on_map {
+                self.drive_walk(gba);
+            } else {
+                let press = self.press_a(gba, profile, target);
+                gba.bus.io.joypad.set_button(Button::A, press);
+            }
+            gba.run_frame();
+            self.frames_this_attempt += 1;
+            if !on_map {
+                if self.frames_this_attempt >= EGG_STUCK_FRAMES {
+                    self.soft_reset(gba);
+                    return CheckResult::NotReady;
+                }
+                continue;
+            }
+            self.egg.map_frames += 1;
+            if self.egg.map_frames < EGG_SETTLE_FRAMES {
+                continue;
+            }
+            let state = read_daycare(gba, &dc);
+            let Some(state) = state.filter(|s| s.parents) else {
+                self.clear_inputs(gba);
+                return CheckResult::DaycareEmpty;
+            };
+            if self.egg.map_frames == EGG_SETTLE_FRAMES {
+                self.egg.steps = state.steps;
+                if state.egg_pid != 0 {
+                    self.clear_inputs(gba);
+                    return CheckResult::EggWaiting;
+                }
+                continue;
+            }
+            if state.steps != self.egg.steps {
+                self.egg.steps = state.steps;
+                self.egg.walked = true;
+                self.egg.idle = 0;
+                self.egg.dir ^= 1;
+                self.egg.dir_frames = 0;
+            }
+            if state.egg_pid != 0 {
+                self.clear_inputs(gba);
+                let block2 = gba.bus.read_u32(dc.block2_ptr);
+                // TID/SID direto do save: o líder do time pode ser de troca.
+                let otid = u32::from(gba.bus.read_u16(block2 + 0x0A))
+                    | u32::from(gba.bus.read_u16(block2 + 0x0C)) << 16;
+                let result = self.judge(target, state.egg_pid, target.species, otid);
+                if result != CheckResult::Shiny {
+                    self.soft_reset(gba);
+                }
+                return result;
+            }
+            // O ovo nasce no mesmo frame em que o contador fecha 255; um frame de
+            // folga e, sem ovo, recomeça.
+            if self.egg.walked && state.steps & 0xFF == 0xFF && self.egg.idle >= 1 {
+                self.soft_reset(gba);
+                return CheckResult::NotReady;
+            }
+            if self.egg.idle >= EGG_STUCK_FRAMES {
+                self.clear_inputs(gba);
+                return CheckResult::CannotWalk;
+            }
+            self.egg.idle += 1;
+        }
+        CheckResult::NotReady
+    }
+
+    /// Caminhada da caça de ovo: segura a direção e o B (corre). A cada passo
+    /// contado o `egg_tick` inverte a direção; sem passo, tenta a próxima e passa
+    /// a **tocar** o B, que fecha a mensagem que estiver travando o personagem.
+    fn drive_walk(&mut self, gba: &mut Gba) {
+        if self.egg.dir_frames >= EGG_BLOCKED_FRAMES {
+            self.egg.dir = (self.egg.dir + 1) % EGG_DIRS.len();
+            self.egg.dir_frames = 0;
+        }
+        self.egg.dir_frames += 1;
+        let blocked = self.egg.idle >= EGG_BLOCKED_FRAMES;
+        let b = !blocked || (self.egg.idle / MASH_PERIOD).is_multiple_of(2);
+        for (i, &d) in EGG_DIRS.iter().enumerate() {
+            gba.bus.io.joypad.set_button(d, i == self.egg.dir);
+        }
+        gba.bus.io.joypad.set_button(Button::A, false);
+        gba.bus.io.joypad.set_button(Button::B, b);
     }
 
     /// Cicla as direções (uma de cada vez) na ordem [`WILD_DIRS`], dando um **tap
@@ -1237,6 +1413,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1285,6 +1462,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1349,6 +1527,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1407,6 +1586,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1555,6 +1735,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1652,6 +1833,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1699,6 +1881,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1784,6 +1967,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1842,6 +2026,7 @@ mod tests {
             saved_party_count: Some(SavedPartyCount::Ptr(0x0300_0100, 0x34)),
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1889,6 +2074,7 @@ mod tests {
             saved_party_count: None,
             player_facing: None,
             tasks: None,
+            daycare: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -2029,6 +2215,7 @@ mod tests {
         let profile = GameProfile {
             player_facing: None,
             tasks: None,
+            daycare: None,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -2076,6 +2263,7 @@ mod tests {
         let profile = GameProfile {
             player_facing: None,
             tasks: None,
+            daycare: None,
             ..*games::detect("BPEE").unwrap()
         };
         let pressed =
@@ -2236,6 +2424,99 @@ mod tests {
             h.drive_fish(&mut gba, &profile),
             Some(CheckResult::CannotFish)
         );
+    }
+
+    /// Creche sintética no layout do Emerald; devolve o endereço dela.
+    fn setup_daycare(gba: &mut Gba, profile: &GameProfile, parents: u32) -> u32 {
+        let dc = profile.daycare.unwrap();
+        let (block1, block2) = (0x0202_5A00, 0x0202_4A54);
+        gba.bus.write_u32(dc.block1_ptr, block1);
+        gba.bus.write_u32(dc.block2_ptr, block2);
+        gba.bus.write_u16(block2 + 0x0A, 0x1111);
+        gba.bus.write_u16(block2 + 0x0C, 0x2222);
+        let base = block1 + dc.offset;
+        for i in 0..parents {
+            let parent = base + i * DAYCARE_MON_SIZE;
+            write_synthetic_mon(gba, parent, 0x1000 + i, 0x2222_1111, 132);
+        }
+        gba.bus.write_u32(dc.map_callback, 0x0808_5E05);
+        base
+    }
+
+    fn egg_hunt() -> (Gba, GameProfile, TargetDef, Hunter) {
+        let mut gba = Gba::new();
+        gba.load_rom(vec![0u8; 0x2000]);
+        let profile = *games::detect("BPEE").unwrap();
+        let find = |t: &&TargetDef| t.method == HuntMethod::DaycareEgg;
+        let target = *profile.targets.iter().find(find).unwrap();
+        (gba, profile, target, Hunter::new())
+    }
+
+    /// Ovo já esperando, ou creche sem os dois pais: para e avisa.
+    #[test]
+    fn egg_hunt_stops_when_the_daycare_is_not_ready() {
+        for (parents, egg, want) in [
+            (2, 0x2FB3_63DA, CheckResult::EggWaiting),
+            (1, 0, CheckResult::DaycareEmpty),
+            (0, 0, CheckResult::DaycareEmpty),
+        ] {
+            let (mut gba, p, t, mut h) = egg_hunt();
+            let base = setup_daycare(&mut gba, &p, parents);
+            gba.bus.write_u32(base + DAYCARE_EGG_PID, egg);
+            let r = h.tick(&mut gba, &p, &t, EGG_SETTLE_FRAMES, 3600);
+            assert_eq!(r, want, "{parents} pais, ovo {egg:08X}");
+            assert_eq!(h.attempts, 0);
+        }
+    }
+
+    /// O ovo que nasce é julgado pelo TID/SID do save, não pelo líder do time.
+    #[test]
+    fn egg_hunt_judges_the_new_egg_with_the_save_ids() {
+        for (pid, want) in [
+            (0x0000_3333, CheckResult::Shiny),
+            (0x1234_5678, CheckResult::NotShiny),
+        ] {
+            let (mut gba, p, t, mut h) = egg_hunt();
+            let base = setup_daycare(&mut gba, &p, 2);
+            write_synthetic_mon(&mut gba, p.player_party, 0xAAAA_0001, 0x9999_0001, 1);
+            h.tick(&mut gba, &p, &t, EGG_SETTLE_FRAMES, 3600);
+            gba.bus.write_u32(base + DAYCARE_EGG_PID, pid);
+            assert_eq!(h.tick(&mut gba, &p, &t, 1, 3600), want);
+            assert_eq!((h.attempts, h.last_pid), (1, pid));
+        }
+    }
+
+    /// Cada passo inverte a direção; fechar 255 sem ovo reseta sem contar.
+    #[test]
+    fn egg_hunt_paces_and_resets_when_no_egg_is_laid() {
+        let (mut gba, p, t, mut h) = egg_hunt();
+        let base = setup_daycare(&mut gba, &p, 2);
+        // Save feito já no 255: não conta como tentativa do jogo.
+        gba.bus.write_u32(base + DAYCARE_STEPS, 0xFF);
+        h.tick(&mut gba, &p, &t, EGG_SETTLE_FRAMES + 5, 3600);
+        assert!(h.egg.map_frames > 0, "não pode resetar sem ter andado");
+        let dir = h.egg.dir;
+        gba.bus.write_u32(base + DAYCARE_STEPS, 0x100);
+        h.tick(&mut gba, &p, &t, 1, 3600);
+        assert_eq!(h.egg.dir, dir ^ 1);
+        gba.bus.write_u32(base + DAYCARE_STEPS, 0x1FF);
+        h.tick(&mut gba, &p, &t, 2, 3600);
+        assert_eq!(h.egg.map_frames, 0, "deveria ter resetado");
+        assert_eq!(h.attempts, 0);
+    }
+
+    #[test]
+    fn egg_hunt_gives_up_when_the_player_cannot_walk() {
+        let (mut gba, p, t, mut h) = egg_hunt();
+        setup_daycare(&mut gba, &p, 2);
+        let r = h.tick(
+            &mut gba,
+            &p,
+            &t,
+            EGG_SETTLE_FRAMES + EGG_STUCK_FRAMES + 5,
+            3600,
+        );
+        assert_eq!(r, CheckResult::CannotWalk);
     }
 
     /// `drive_flee` às cegas (cursor não mapeado) cicla [`FLEE_INPUTS`]

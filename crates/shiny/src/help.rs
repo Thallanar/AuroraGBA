@@ -11,7 +11,7 @@ use crate::games::{Approach, GameProfile, HuntMethod, TargetDef};
 use crate::lang::Lang;
 
 /// Vídeos de exemplo disponíveis. Métodos sem vídeo ainda (presentes, fósseis,
-/// lendários, Groudon/Kyogre, pesca) mostram só o texto.
+/// lendários, Groudon/Kyogre, pesca, ovo) mostram só o texto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpVideo {
     /// Iniciais de Hoenn (Ruby/Sapphire/Emerald): bolsa do Birch na Rota 101.
@@ -271,6 +271,45 @@ pub fn help_for(profile: &GameProfile, target: &TargetDef, lang: Lang) -> Help {
             ])
             .to_string(),
             Some(HelpVideo::Wild),
+        ),
+        HuntMethod::DaycareEgg => (
+            lang.pick(["Ovo da creche", "Day Care egg", "Huevo de la guardería"]),
+            lang.pick([
+                "1. Deixe na creche dois Pokémon que se deem bem.\n\
+                 2. Se o velhinho já tiver um ovo, pegue ou recuse: a cor desse ovo já está \
+                 decidida e reiniciar não muda.\n\
+                 3. Sem ovo esperando, salve o jogo num lugar com espaço para andar para os \
+                 lados, longe de grama e de treinadores.\n\
+                 4. Escolha \"Ovo\" em \"Alvo\" e clique em ▶ Iniciar caça.\n\n\
+                 O Hunter reinicia e anda até o jogo tentar gerar um ovo, o que acontece a cada \
+                 256 passos. Se nascer um, ele confere se é shiny ainda na creche. A contagem só \
+                 sobe quando nasce um ovo, e quanto mais os pais se dão bem, mais nascem.\n\n\
+                 Ao achar um shiny, deixe uma vaga no time, pegue o ovo com o velhinho e salve.",
+                "1. Leave two compatible Pokémon at the Day Care.\n\
+                 2. If the old man already has an egg, take it or turn it down: that egg's color \
+                 is already decided and resetting won't change it.\n\
+                 3. With no egg waiting, save the game somewhere with room to walk sideways, away \
+                 from grass and trainers.\n\
+                 4. Pick \"Egg\" as the target and start the hunt.\n\n\
+                 The Hunter resets and walks until the game tries to produce an egg, which \
+                 happens every 256 steps. If one appears, it checks whether it's shiny right at \
+                 the Day Care. The counter only goes up when an egg appears, and the better the \
+                 parents get along, the more eggs you get.\n\n\
+                 When it finds a shiny, free a party slot, take the egg from the old man and save.",
+                "1. Deja en la guardería dos Pokémon compatibles.\n\
+                 2. Si el anciano ya tiene un huevo, tómalo o recházalo: el color de ese huevo ya \
+                 está decidido y reiniciar no lo cambia.\n\
+                 3. Sin huevo esperando, guarda la partida en un lugar con espacio para caminar \
+                 hacia los lados, lejos de la hierba y de los entrenadores.\n\
+                 4. Elige \"Huevo\" como objetivo e inicia la caza.\n\n\
+                 El Hunter reinicia y camina hasta que el juego intenta generar un huevo, lo que \
+                 pasa cada 256 pasos. Si aparece uno, comprueba si es shiny en la misma \
+                 guardería. La cuenta solo sube cuando aparece un huevo, y cuanto mejor se llevan \
+                 los padres, más aparecen.\n\n\
+                 Al encontrar un shiny, deja un espacio en el equipo, recoge el huevo y guarda.",
+            ])
+            .to_string(),
+            None,
         ),
         HuntMethod::Fishing => (
             lang.pick(["Pesca", "Fishing", "Pesca"]),

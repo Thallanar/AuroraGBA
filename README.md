@@ -156,8 +156,8 @@ Tested by the author, end to end:
 | Pokémon LeafGreen | —     | 🟡 profiles written, not validated in-game |
 
 Other games are expected to work, since nothing in the core is game-specific,
-but they have not been tested systematically. Fishing is not supported by the
-Shiny Hunter yet.
+but they have not been tested systematically. Fishing hunts have only been
+validated in Emerald, and Day Care egg hunts are Emerald-only for now.
 
 ## Architecture
 

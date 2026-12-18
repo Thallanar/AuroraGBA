@@ -157,8 +157,8 @@ Testado pelo autor, de ponta a ponta:
 | Pokémon LeafGreen | —    | 🟡 perfis escritos, ainda não validados    |
 
 Outros jogos devem funcionar, já que nada no núcleo é específico de um jogo,
-mas não foram testados sistematicamente. A pesca ainda não é suportada pelo
-Shiny Hunter.
+mas não foram testados sistematicamente. A caça por pesca só foi validada no
+Emerald, e a de ovo da creche por enquanto existe só nele.
 
 ## Arquitetura
 

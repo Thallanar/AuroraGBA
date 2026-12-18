@@ -113,8 +113,10 @@ object NativeBridge {
      * Roda um lote de `batch` frames da caça. Devolve [HUNT_CONTINUE],
      * [HUNT_SHINY] (achou; a caça parou), [HUNT_PARTY_FULL] (presente com o
      * time cheio; a caça parou), [HUNT_NOT_ENOUGH_COINS] (prêmio do cassino
-     * sem moedas; a caça parou) ou [HUNT_CANNOT_FISH] (pesca: a vara não
-     * lança; a caça parou).
+     * sem moedas; a caça parou), [HUNT_CANNOT_FISH] (pesca: a vara não
+     * lança; a caça parou) ou, no ovo, [HUNT_EGG_WAITING] (já há um ovo
+     * esperando), [HUNT_DAYCARE_EMPTY] (faltam os pais) e [HUNT_CANNOT_WALK]
+     * (o personagem não anda); nos três a caça parou.
      */
     external fun huntStep(handle: Long, batch: Int): Int
 
@@ -123,6 +125,9 @@ object NativeBridge {
     const val HUNT_PARTY_FULL = 2
     const val HUNT_NOT_ENOUGH_COINS = 3
     const val HUNT_CANNOT_FISH = 4
+    const val HUNT_EGG_WAITING = 5
+    const val HUNT_DAYCARE_EMPTY = 6
+    const val HUNT_CANNOT_WALK = 7
 
     /** Moedas do cassino no save carregado (-1 se indisponível). */
     external fun huntCoins(handle: Long): Int
