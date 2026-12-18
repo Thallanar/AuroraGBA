@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-12-13_
+_Última atualização: 2026-12-18_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -230,6 +230,37 @@ auroragba/
       que não lança (não registrada, longe da água) para a caça com aviso.
       Validado sem interface no save real do Emerald (Super Rod, 8 tentativas
       encadeadas); FR/LG e R/S pela assinatura na ROM, falta caça em jogo.
+- [ ] **Contador de passos pra chocar ovo** (planejado em 13/dez, não iniciado).
+      Passos exatos = ciclos do ovo × 256 + o que falta do ciclo atual. Os
+      ciclos ficam no campo de amizade do ovo no time (Growth); o ciclo atual é
+      o `stepCounter` (u8) da creche no SaveBlock1, e o jogo desconta um ciclo
+      quando ele chega a 255 (no Emerald, Flame Body/Magma Armor no time
+      descontam 2). Mostrar só com ovo no time, o mais perto de chocar: selo
+      discreto na barra de status (desktop) e num canto do topo da tela do
+      jogo (Android — desenhar antes de codar). Falta mapear o `stepCounter`
+      na RAM de R/S e FR/LG com saves reais (no Emerald, SaveBlock1 +0x314C).
+- [~] **Caça de ovo** (`HuntMethod::DaycareEgg`) — **Emerald pronto** (0.80.1),
+      faltam R/S e FR/LG. O momento do PID muda por jogo, e o plano de 13/dez
+      estava com os jogos trocados:
+      - **Emerald**: o PID inteiro nasce quando o ovo aparece na creche e vai no
+        save; o velhinho só entrega esse mesmo PID (medido no save real: 3 seeds,
+        o mesmo ovo). Caça: save com os dois pais e SEM ovo → andar até o
+        contador de passos do 2º pai fechar 255, quando o jogo sorteia se nasce
+        ovo → ler o PID direto da creche → reset. Creche em SaveBlock1 +0x3030
+        (passos +0x3144, PID +0x3148). Validado sem interface no save real: 37
+        ovos em 216 resets, PIDs distintos. Para com aviso se já há ovo
+        esperando, se faltam os pais ou se o personagem não anda.
+      - **R/S e FR/LG** (do decomp, a conferir): a metade baixa nasce com o ovo
+        e a alta na entrega. Salvo com ovo esperando e uma vaga no time, o reset
+        re-rola a alta: caça tipo presente. Falta um save em frente ao velhinho
+        com ovo esperando.
+- [ ] **Janela flutuante da caça no Android** (picture-in-picture; aprovada em
+      18/dez, em desenho). Minimizar o app com uma caça rodando vira uma
+      janelinha com o jogo e o número de tentativas, e a caça segue. Só no
+      Hunter: sem caça, minimizar pausa como hoje. Sem botões e sem opção nas
+      Configurações. Ao achar um shiny, vibra e a janela destaca o achado; tocar
+      nela volta pra tela cheia. Exige Android 8+ (no 7, pausa como hoje) e para
+      com a tela do celular apagada. Desenhar e aprovar antes de codar.
 - [ ] (Opcional avançado) RNG manipulation
 
 ### Fase 7 — Port Android (4–6 semanas)
@@ -500,6 +531,7 @@ Otimizações estruturais do interpretador, medidas em release headless.
   também fechados. FireRed/LeafGreen com perfis prontos (falta validar em jogo).
   Selvagem com fuga encadeada (Marco 2) robusta desde o #75 e disponível nos
   cinco jogos (R/S no #76). Pesca nos cinco jogos (0.78.1).
+  Ovo da creche no Emerald (0.80.1).
 - [~] Fase 7 — Android: ponte JNI + app Kotlin (render GL ES + controles touch +
   **áudio via AudioTrack**), build via cargo-ndk + Gradle, **validado no emulador
   rodando Pokémon Emerald**. Saves (`.sav` + estados, espelho SAF), biblioteca de

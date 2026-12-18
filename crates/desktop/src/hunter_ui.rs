@@ -72,6 +72,7 @@ fn kind_title(kind: TargetKind) -> &'static str {
             "Game Corner · Celadon prizes",
             "Casino · premios de Celadon",
         ),
+        TargetKind::Egg => t("Creche", "Day Care", "Guardería"),
     }
 }
 
@@ -86,6 +87,7 @@ fn kind_single(kind: TargetKind) -> &'static str {
             "Game Corner prize",
             "Premio del casino",
         ),
+        TargetKind::Egg => t("Creche", "Day Care", "Guardería"),
     }
 }
 
@@ -126,6 +128,12 @@ fn prep_tip(target: &TargetDef, name: &str) -> String {
                 "y un espacio libre en el equipo. La app elige el premio de la lista sola, y las monedas no se gastan: cada intento empieza de nuevo desde la partida.",
             )
         ),
+        TargetKind::Egg => t(
+            "Com dois Pokémon na creche e nenhum ovo esperando, salve num lugar com espaço para andar para os lados. A caça reinicia e anda até nascer um ovo shiny.",
+            "With two Pokémon at the Day Care and no egg waiting, save somewhere with room to walk sideways. The hunt restarts and walks until a shiny egg appears.",
+            "Con dos Pokémon en la guardería y ningún huevo esperando, guarda en un lugar con espacio para caminar hacia los lados. La caza se reinicia y camina hasta que aparezca un huevo shiny.",
+        )
+        .to_string(),
         TargetKind::Wild if target.method == HuntMethod::Fishing => t(
             "Registre uma vara no SELECT e fique de frente para a água, com um primeiro do time saudável e mais rápido que os peixes. A caça lança, puxa na fisgada e foge até aparecer um shiny.",
             "Register a rod on SELECT and stand facing the water, with a healthy lead faster than the fish. The hunt casts, reels in on the bite and runs until a shiny shows up.",
@@ -389,6 +397,7 @@ impl AuroraApp {
                     TargetKind::Starter,
                     TargetKind::Gift,
                     TargetKind::GameCorner,
+                    TargetKind::Egg,
                     TargetKind::Wild,
                 ] {
                     let group: Vec<(usize, &TargetDef)> = targets
@@ -841,11 +850,19 @@ impl AuroraApp {
             t("na tentativa", "on attempt", "en el intento"),
             fmt_int(self.hunter.attempts)
         );
-        let sub = t(
-            "A caça parou e o jogo é seu. Salve antes de qualquer coisa.",
-            "The hunt stopped and the game is yours. Save before anything else.",
-            "La caza se detuvo y el juego es tuyo. Guarda antes que nada.",
-        );
+        let sub = if target.kind() == TargetKind::Egg {
+            t(
+                "O ovo está esperando na creche. Salve e pegue com o velhinho.",
+                "The egg is waiting at the Day Care. Save and get it from the old man.",
+                "El huevo espera en la guardería. Guarda y recógelo con el anciano.",
+            )
+        } else {
+            t(
+                "A caça parou e o jogo é seu. Salve antes de qualquer coisa.",
+                "The hunt stopped and the game is yours. Save before anything else.",
+                "La caza se detuvo y el juego es tuyo. Guarda antes que nada.",
+            )
+        };
         // Botões à direita; se o texto ficaria espremido, eles descem pra uma
         // linha própria (janela estreita / painel do Hunter aberto).
         let save_label = t("Salvar estado", "Save state", "Guardar estado");

@@ -181,6 +181,14 @@
     <string name="hunt_no_coins_msg">%1$s custa %2$d moedas e o save tem %3$d. Junte mais moedas, salve em frente ao balcão e comece de novo.</string>
     <string name="hunt_cannot_fish_title">A vara não lançou</string>
     <string name="hunt_cannot_fish_msg">Registre uma vara no SELECT, fique de frente para a água, feche as mensagens abertas e comece a caça de novo.</string>
+    <string name="hunt_group_egg">Creche</string>
+    <string name="hunt_egg_tip">Com dois Pokémon na creche e nenhum ovo esperando, salve num lugar com espaço para andar para os lados. Se achar um shiny, pegue o ovo com o velhinho.</string>
+    <string name="hunt_egg_waiting_title">Já há um ovo na creche</string>
+    <string name="hunt_egg_waiting_msg">Reiniciar não muda se ele é shiny. Pegue ou recuse esse ovo, salve sem outro esperando e comece a caça de novo.</string>
+    <string name="hunt_daycare_empty_title">Faltam os pais na creche</string>
+    <string name="hunt_daycare_empty_msg">Deixe dois Pokémon na creche, salve e comece a caça de novo.</string>
+    <string name="hunt_cannot_walk_title">O personagem não andou</string>
+    <string name="hunt_cannot_walk_msg">Salve num lugar com espaço para os lados, longe de grama e treinadores, e comece a caça de novo.</string>
     <string name="hunt_go">Caçar %1$s</string>
     <string name="hunt_label_hunting">Caçando</string>
     <string name="hunt_running">Rodando</string>

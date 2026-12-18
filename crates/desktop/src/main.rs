@@ -1367,7 +1367,12 @@ impl AuroraApp {
             ran += 1;
             if matches!(
                 result,
-                CheckResult::Shiny | CheckResult::PartyFull | CheckResult::CannotFish
+                CheckResult::Shiny
+                    | CheckResult::PartyFull
+                    | CheckResult::CannotFish
+                    | CheckResult::EggWaiting
+                    | CheckResult::DaycareEmpty
+                    | CheckResult::CannotWalk
             ) || start.elapsed() >= budget
             {
                 break;
@@ -1424,6 +1429,31 @@ impl AuroraApp {
                 "The rod didn't cast. Register a rod on SELECT, stand facing the water, close any open message and start the hunt again.",
                 "La caña no se lanzó. Registra una caña en SELECT, ponte frente al agua, cierra los mensajes abiertos y empieza la caza de nuevo.",
             );
+            self.set_status(msg);
+            self.hunt_warning = Some(msg.into());
+        }
+        let egg_warning = match result {
+            CheckResult::EggWaiting => Some(t(
+                "Já há um ovo na creche, e reiniciar não muda se ele é shiny. Pegue ou recuse esse ovo, salve sem outro esperando e comece a caça de novo.",
+                "There's already an egg at the Day Care, and resetting won't change whether it's shiny. Take it or turn it down, save with no egg waiting and start the hunt again.",
+                "Ya hay un huevo en la guardería, y reiniciar no cambia si es shiny. Tómalo o recházalo, guarda sin otro esperando y empieza la caza de nuevo.",
+            )),
+            CheckResult::DaycareEmpty => Some(t(
+                "A creche precisa de dois Pokémon. Deixe os pais lá, salve e comece a caça de novo.",
+                "The Day Care needs two Pokémon. Leave the parents there, save and start the hunt again.",
+                "La guardería necesita dos Pokémon. Deja a los padres allí, guarda y empieza la caza de nuevo.",
+            )),
+            CheckResult::CannotWalk => Some(t(
+                "O personagem não conseguiu andar. Salve num lugar com espaço para os lados, longe de grama e treinadores, e comece a caça de novo.",
+                "Your character couldn't walk. Save somewhere with room to the sides, away from grass and trainers, and start the hunt again.",
+                "Tu personaje no pudo caminar. Guarda en un lugar con espacio a los lados, lejos de la hierba y los entrenadores, y empieza la caza de nuevo.",
+            )),
+            _ => None,
+        };
+        if let Some(msg) = egg_warning {
+            self.hunting = false;
+            self.running = true;
+            self.hunt_stopped = Some(Instant::now());
             self.set_status(msg);
             self.hunt_warning = Some(msg.into());
         }

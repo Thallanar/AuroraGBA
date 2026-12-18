@@ -1865,14 +1865,14 @@ class MainActivity : Activity(), Host {
         }
     }
 
-    /** Pesca: a vara não lançou (não registrada, longe da água); a caça parou. */
-    private fun onHuntCannotFish() {
+    /** A caça parou porque falta algum preparo no jogo: explica num aviso. */
+    private fun onHuntBlocked(title: Int, message: Int) {
         hunting = false
         runOnUiThread {
             stopHuntUI()
             AlertDialog.Builder(this)
-                .setTitle(tr(R.string.hunt_cannot_fish_title))
-                .setMessage(tr(R.string.hunt_cannot_fish_msg))
+                .setTitle(tr(title))
+                .setMessage(tr(message))
                 .setPositiveButton(tr(R.string.ok), null)
                 .show()
         }
@@ -2215,7 +2215,14 @@ class MainActivity : Activity(), Host {
                         NativeBridge.HUNT_SHINY -> onHuntFinished()
                         NativeBridge.HUNT_PARTY_FULL -> onHuntPartyFull()
                         NativeBridge.HUNT_NOT_ENOUGH_COINS -> onHuntNoCoins()
-                        NativeBridge.HUNT_CANNOT_FISH -> onHuntCannotFish()
+                        NativeBridge.HUNT_CANNOT_FISH ->
+                            onHuntBlocked(R.string.hunt_cannot_fish_title, R.string.hunt_cannot_fish_msg)
+                        NativeBridge.HUNT_EGG_WAITING ->
+                            onHuntBlocked(R.string.hunt_egg_waiting_title, R.string.hunt_egg_waiting_msg)
+                        NativeBridge.HUNT_DAYCARE_EMPTY ->
+                            onHuntBlocked(R.string.hunt_daycare_empty_title, R.string.hunt_daycare_empty_msg)
+                        NativeBridge.HUNT_CANNOT_WALK ->
+                            onHuntBlocked(R.string.hunt_cannot_walk_title, R.string.hunt_cannot_walk_msg)
                     }
                 } else {
                     val speed = ffSpeed

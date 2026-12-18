@@ -19,6 +19,7 @@ class HuntTarget(val name: String, val kind: Int) {
         const val GIFT = 2
         const val WILD = 3
         const val GAME_CORNER = 4
+        const val EGG = 5
     }
 }
 
@@ -102,6 +103,7 @@ class HuntTargetScreen(act: Activity, host: Host) {
                     HuntTarget.STARTER to R.string.hunt_group_starter,
                     HuntTarget.GIFT to R.string.hunt_group_gift,
                     HuntTarget.GAME_CORNER to R.string.hunt_group_casino,
+                    HuntTarget.EGG to R.string.hunt_group_egg,
                     HuntTarget.WILD to R.string.hunt_group_wild,
                 )
                 for ((kind, titleRes) in groups) {
@@ -159,10 +161,10 @@ class HuntTargetScreen(act: Activity, host: Host) {
             }
             val target = targets.getOrNull(selected)
             goButton.text = t(R.string.hunt_go, target?.name ?: "")
-            tip.text = if (target?.kind == HuntTarget.GAME_CORNER) {
-                t(R.string.hunt_casino_tip, target.name)
-            } else {
-                t(R.string.hunt_save_first)
+            tip.text = when (target?.kind) {
+                HuntTarget.GAME_CORNER -> t(R.string.hunt_casino_tip, target.name)
+                HuntTarget.EGG -> t(R.string.hunt_egg_tip)
+                else -> t(R.string.hunt_save_first)
             }
         }
 

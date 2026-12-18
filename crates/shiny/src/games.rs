@@ -61,6 +61,14 @@ pub enum HuntMethod {
     /// (ver [`PrizeMenu`]) e confere se as moedas cobrem `price` (ver
     /// [`CoinStore`]); sem moedas o jogo recusa a troca e a caça pararia em loop.
     GameCornerPrize { index: u8, price: u16 },
+    /// Ovo da creche, no Emerald: o PID **inteiro** nasce no passo em que o ovo
+    /// aparece na creche (o jogo só tenta a cada 256 passos) e vai pro save — o
+    /// velhinho só entrega esse mesmo PID, então resetar com um ovo já esperando
+    /// não re-rola nada (medido: 3 seeds, o mesmo ovo). A caça parte de um save
+    /// com os dois pais e SEM ovo, anda até a tentativa, lê o PID direto da
+    /// creche (ver [`Daycare`]) e reseta. Não precisa pegar o ovo nem de vaga no
+    /// time, e dá pra andar em qualquer lugar.
+    DaycareEgg,
 }
 
 impl HuntMethod {
@@ -107,6 +115,23 @@ pub struct CoinStore {
     pub block2_ptr: u32,
     /// Offset da chave (u16 baixo) dentro do SaveBlock2.
     pub key_offset: u32,
+}
+
+/// Onde fica a creche no save carregado (layout do Emerald). Offsets conferidos
+/// no save real do usuário, com Azumarill e Ditto na creche e um ovo esperando.
+#[derive(Debug, Clone, Copy)]
+pub struct Daycare {
+    /// Endereço do ponteiro do SaveBlock1.
+    pub block1_ptr: u32,
+    /// Offset do `struct DayCare` dentro do SaveBlock1: dois pais de 140 bytes
+    /// (os passos no fim de cada um) e, logo depois, o PID do ovo esperando.
+    pub offset: u32,
+    /// Endereço do ponteiro do SaveBlock2 (TID/SID do jogador em +0x0A).
+    pub block2_ptr: u32,
+    /// `gMain.callback1`: zero no título e nos menus de abertura, preenchido com
+    /// o mapa carregado. É o sinal pra parar o A e começar a andar (a direção do
+    /// jogador não serve: já é restaurada no menu CONTINUAR).
+    pub map_callback: u32,
 }
 
 /// Endereço do `playerPartyCount` dentro do SaveBlock1 (ver
@@ -204,6 +229,8 @@ pub enum TargetKind {
     Wild,
     /// Prêmios do balcão do cassino (FR/LG).
     GameCorner,
+    /// Ovo da creche.
+    Egg,
 }
 
 impl TargetDef {
@@ -219,6 +246,7 @@ impl TargetDef {
             HuntMethod::StaticGift => TargetKind::Gift,
             HuntMethod::WildSpin | HuntMethod::Fishing => TargetKind::Wild,
             HuntMethod::GameCornerPrize { .. } => TargetKind::GameCorner,
+            HuntMethod::DaycareEgg => TargetKind::Egg,
         }
     }
 
@@ -228,6 +256,9 @@ impl TargetDef {
     pub fn display_name(&self, lang: crate::lang::Lang) -> &'static str {
         if self.method == HuntMethod::Fishing {
             return lang.pick(["Pesca", "Fishing", "Pesca"]);
+        }
+        if self.method == HuntMethod::DaycareEgg {
+            return lang.pick(["Ovo", "Egg", "Huevo"]);
         }
         if self.kind() == TargetKind::Wild && self.species == 0 {
             return lang.pick(["Qualquer selvagem", "Any wild Pokémon", "Cualquier salvaje"]);
@@ -293,6 +324,9 @@ pub struct GameProfile {
     /// função vem da própria ROM (ver `find_fishing_task`), então vale pra
     /// qualquer revisão. `None` = sem pesca.
     pub tasks: Option<u32>,
+    /// Creche, pra caça de ovo. `None` = sem caça de ovo (em R/S e FR/LG o ovo
+    /// funciona de outro jeito: ver o ROADMAP).
+    pub daycare: Option<Daycare>,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -343,6 +377,12 @@ const EMERALD: GameProfile = GameProfile {
     player_facing: Some(0x0203_7368),
     // pokeemerald: gTasks (é a mesma base do cursor do inicial, 0x03005E08 - 8).
     tasks: Some(0x0300_5E00),
+    daycare: Some(Daycare {
+        block1_ptr: 0x0300_5D8C,
+        offset: 0x3030,
+        block2_ptr: 0x0300_5D90,
+        map_callback: 0x0300_22C0,
+    }),
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -471,6 +511,14 @@ const EMERALD: GameProfile = GameProfile {
         },
         LILEEP_FOSSIL,
         ANORITH_FOSSIL,
+        // 412 = SPECIES_EGG: só pro sprite; a espécie do filhote não é lida.
+        TargetDef {
+            name: "Ovo (creche)",
+            species: 412,
+            slot: Slot::Player,
+            method: HuntMethod::DaycareEgg,
+            cursor: StarterCursor::Center,
+        },
         // Selvagem na grama (qualquer espécie). `species: 0` = não filtra: a caça
         // para no PRIMEIRO selvagem que carregar, qualquer que seja. Use deixando
         // o personagem parado EM CIMA da grama; o Hunter cicla as direções pra dar
@@ -621,6 +669,7 @@ const RUBY: GameProfile = GameProfile {
     // pokeruby: gMapObjects 0x030048A0 + 0x18; conferido girando no save.
     player_facing: Some(0x0300_48B8),
     tasks: Some(RS_TASKS),
+    daycare: None,
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -659,6 +708,7 @@ const SAPPHIRE: GameProfile = GameProfile {
     // Igual ao Ruby (conferido no Sapphire rev 2).
     player_facing: Some(0x0300_48B8),
     tasks: Some(RS_TASKS),
+    daycare: None,
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -900,6 +950,7 @@ const FIRERED: GameProfile = GameProfile {
     player_facing: Some(0x0203_6E50),
     // pokefirered: gTasks — o mesmo valor está no literal pool da Task_Fishing.
     tasks: Some(0x0300_5090),
+    daycare: None,
     targets: FIRERED_TARGETS,
 };
 
