@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-12-13_
+> _Última atualização: 2026-12-18_
 
 ## Abertos
 
@@ -17,6 +17,10 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Controle movia todas as instâncias abertas** (desktop) — PR da 0.82.2. O
+  gilrs lê o controle direto do sistema, com ou sem foco na janela, e cada
+  instância aplicava os botões ao seu jogo. Agora só a janela em foco escuta o
+  controle (no jogo e ao remapear botões), como já era com o teclado.
 - **Fast-forward do Android voltava pra 1× sozinho** (switch ligado) — PR da
   0.78.2. O orçamento de tempo do FF (#92) estima o custo de um frame extra só
   quando um extra roda. Um frame lento isolado (aquecimento, GC) deixava a
