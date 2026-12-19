@@ -1483,6 +1483,9 @@ impl AuroraApp {
     /// Lê teclado + gamepad e atualiza o estado dos botões do GBA. Um botão fica
     /// pressionado se a tecla **ou** o botão do pad correspondente estiver. (Os
     /// eventos do gilrs já são bombeados em `update`; aqui só consultamos o estado.)
+    ///
+    /// O gilrs lê o controle direto do sistema, com ou sem foco, então só a janela
+    /// em foco o escuta: senão, com várias instâncias abertas, ele moveria todas.
     fn poll_input(&mut self, ctx: &egui::Context) {
         let mut pressed = [false; 10];
         ctx.input(|i| {
@@ -1492,7 +1495,8 @@ impl AuroraApp {
                 }
             }
         });
-        if let Some(gilrs) = &self.gilrs {
+        let focused = ctx.input(|i| i.focused);
+        if let Some(gilrs) = self.gilrs.as_ref().filter(|_| focused) {
             for (_id, gamepad) in gilrs.gamepads() {
                 for (idx, pad) in self.input.pads.iter().enumerate() {
                     if let Some(b) = pad {
@@ -2654,7 +2658,8 @@ impl eframe::App for AuroraApp {
         // remapeando um botão, captura a próxima tecla/botão pressionado. Enquanto
         // `configuring`, não repassamos input ao jogo nem disparamos hotkeys (pra
         // a tecla capturada não "vazar" pro emulador).
-        let pad_event = self.pump_gamepad();
+        // Sem foco, os eventos são descartados: o botão é pra outra janela.
+        let pad_event = self.pump_gamepad().filter(|_| ctx.input(|i| i.focused));
         let configuring = self.rebinding.is_some();
 
         // Recebe as capas que o worker da biblioteca terminou; se ainda há
