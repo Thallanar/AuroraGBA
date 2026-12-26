@@ -5,7 +5,7 @@
 > quando resolvido (referenciando o PR que fechou). Ao descobrir um bug novo,
 > adicione aqui.
 >
-> _Última atualização: 2026-12-18_
+> _Última atualização: 2026-12-19_
 
 ## Abertos
 
@@ -17,6 +17,14 @@ _(vazio)_
 
 ## Resolvidos
 
+- **Link caía com erro ao entrar na sala de troca no Ruby/Sapphire** (core,
+  todas as plataformas) — PR da 0.82.3. Aparecia como "Link error" no
+  Sapphire ligado ao Emerald, mas Sapphire↔Sapphire também caía. O
+  `VBlankIntrWait` da BIOS HLE acordava em qualquer IRQ; com o cabo ligado há
+  ~9 IRQs seriais por frame, o laço principal do R/S rodava várias vezes por
+  frame e a fila de envio do jogo (50 comandos) estourava. O Emerald espera o
+  VBlank por conta própria e escapava. Agora `IntrWait`/`VBlankIntrWait` só
+  voltam quando o handler do jogo marca a IRQ pedida, como na BIOS real.
 - **Controle movia todas as instâncias abertas** (desktop) — PR da 0.82.2. O
   gilrs lê o controle direto do sistema, com ou sem foco na janela, e cada
   instância aplicava os botões ao seu jogo. Agora só a janela em foco escuta o

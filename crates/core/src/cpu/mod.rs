@@ -38,6 +38,10 @@ pub struct Cpu {
     /// registrador, o ciclo extra dos loads. Zerado a cada instrução.
     #[cfg_attr(feature = "save-states", serde(skip))]
     pub(crate) internal: u32,
+    /// Endereço do SWI IntrWait/VBlankIntrWait em espera (ver `bios::intr_wait`).
+    /// Fora do save state: ao carregar, o PC está no SWI e a espera recomeça.
+    #[cfg_attr(feature = "save-states", serde(skip))]
+    pub(crate) intr_wait_pc: Option<u32>,
 }
 
 /// Ciclos internos de uma multiplicação pelo valor do multiplicador (ARM7TDMI):
@@ -150,6 +154,7 @@ impl Cpu {
             stats: CpuStats::default(),
             cache: DecodeCache::default(),
             internal: 0,
+            intr_wait_pc: None,
         };
         // Reset state: Supervisor mode, IRQ/FIQ off, ARM, PC=0 (vetor reset).
         cpu.cpsr = Cpsr(CpuMode::Supervisor as u32 | PsrFlags::I.bits() | PsrFlags::F.bits());
@@ -720,6 +725,61 @@ mod tests {
         cpu.step(&mut bus); // sai do halt e entra em IRQ
         assert!(!cpu.halted);
         assert_eq!(cpu.regs.pc(), 0x18);
+    }
+
+    /// VBlankIntrWait só volta no VBlank: outra IRQ é atendida e a CPU torna a
+    /// dormir. Acordar em qualquer uma estourava a fila do link no Ruby/Sapphire.
+    fn check_vblank_intr_wait(mut cpu: Cpu, mut bus: Bus, size: u32) {
+        const HANDLER: u32 = 0x0200_0100;
+        let code = [
+            0xE280_0C02u32, // add  r0, r0, #0x200  (r0 = 0x04000000 do trampolim)
+            0xE1D0_10B2,    // ldrh r1, [r0, #2]    (IF)
+            0xE1C0_10B2,    // strh r1, [r0, #2]    (reconhece)
+            0xE59F_2004,    // ldr  r2, =0x03007FF8
+            0xE1C2_10B0,    // strh r1, [r2]
+            0xE12F_FF1E,    // bx   lr
+            0x0300_7FF8,
+        ];
+        for (i, w) in code.iter().enumerate() {
+            bus.write_u32(HANDLER + i as u32 * 4, *w);
+        }
+        bus.write_u32(0x0300_7FFC, HANDLER);
+        let thumb = cpu.cpsr.thumb();
+        cpu.setup_direct_boot();
+        cpu.cpsr.set_flag(psr::PsrFlags::T, thumb);
+        cpu.regs.set_pc(0x0200_0000);
+        bus.io.ie = 0x0081; // VBlank + serial
+        bus.write_u16(0x0300_7FF8, 1); // marca velha: tem que ser descartada
+
+        let after = 0x0200_0000 + size;
+        let mut run = |irq: u16| {
+            bus.io.raise(irq);
+            for _ in 0..60 {
+                if cpu.regs.pc() == after {
+                    return true;
+                }
+                cpu.step(&mut bus);
+            }
+            false
+        };
+        assert!(!run(0), "marca velha não conta");
+        for _ in 0..3 {
+            assert!(!run(0x0080), "IRQ serial não encerra a espera");
+        }
+        assert!(run(0x0001), "VBlank encerra a espera");
+        assert_eq!(bus.read_u16(0x0300_7FF8) & 1, 0, "marca consumida");
+    }
+
+    #[test]
+    fn vblank_intr_wait_ignora_outras_irqs_arm() {
+        let (cpu, bus) = make_gba_with_rom(&[0xEF05_0000]);
+        check_vblank_intr_wait(cpu, bus, 4);
+    }
+
+    #[test]
+    fn vblank_intr_wait_ignora_outras_irqs_thumb() {
+        let (cpu, bus) = make_gba_thumb(&[0xDF05]);
+        check_vblank_intr_wait(cpu, bus, 2);
     }
 
     // ════════════════ THUMB ════════════════

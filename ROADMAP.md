@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-12-18_
+_Última atualização: 2026-12-19_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -440,6 +440,8 @@ Otimizações estruturais do interpretador, medidas em release headless.
 - [X] Lockstep TCP entre duas instâncias desktop (#40, etapa b)
 - [X] Trade multiplayer Gen 3 via sync event-driven (#44, etapa c) — troca de
       Pokémon validada entre duas instâncias
+- [X] Trade com Ruby/Sapphire (inclusive contra Emerald): `VBlankIntrWait` da
+      BIOS HLE espera o VBlank de verdade (0.82.3)
 - [X] **L1** — protocolo extraído para a crate portátil `link` (transporte + sync)
 
 **Frontend desktop (L2):**
