@@ -225,4 +225,18 @@
         <item quantity="one">%d state imported from the folder</item>
         <item quantity="other">%d states imported from the folder</item>
     </plurals>
+    <string name="hunt_zone_tab">Local Pokémon</string>
+    <string name="hunt_zone_here">You are in</string>
+    <string name="hunt_zone_none">Load your save in the game to see the local Pokémon.</string>
+    <string name="hunt_zone_empty">No wild Pokémon show up here. Go to a route or cave and open this screen again.</string>
+    <string name="hunt_zone_tip">Pick a Pokémon that shows up where you are. The hunt stops as soon as it appears, shiny or not.</string>
+    <string name="hunt_zone_pick">Pick a Pokémon</string>
+    <string name="hunt_level">Lv. %1$s</string>
+    <string name="hunt_encounters">Encounters</string>
+    <string name="hunt_encounters_inline">Encounters %1$s</string>
+    <string name="hunt_chance_species">Cumulative chance (%1$d%% each)</string>
+    <string name="hunt_found_species_title">It showed up!</string>
+    <string name="hunt_found_species_sub">%1$s · %2$s encounters · control returned</string>
+    <string name="hunt_wrong_spot_title">Wrong spot</string>
+    <string name="hunt_wrong_spot_msg">Only Pokémon from another spot of this area are showing up. Check that you\'re in the grass, on the water or using the right rod and start the hunt again.</string>
 </resources>

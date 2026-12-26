@@ -17,6 +17,7 @@ mod android_impl {
     use auroragba_shiny::games::{self, GameProfile, TargetKind};
     use auroragba_shiny::gfx::RomGfx;
     use auroragba_shiny::lang::Lang;
+    use auroragba_shiny::wild::{SpeciesGoal, WildData, WildMon};
     use auroragba_shiny::{CheckResult, EggCounter, Hunter};
     use jni::objects::{JByteArray, JByteBuffer, JClass, JShortArray, JString};
     use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
@@ -40,6 +41,8 @@ mod android_impl {
         target: usize,
         /// Tabelas de gráficos da ROM (sprites do alvo); localizadas no loadRom.
         rom_gfx: Option<RomGfx>,
+        /// Tabelas de encontros da ROM (caça por espécie); localizadas no loadRom.
+        wild: Option<WildData>,
         /// Sessão de link cable ativa (`None` = solo). Espelha o desktop.
         link: Option<LinkSession<TcpStream>>,
         /// Conexão de link em andamento numa thread nativa: o canal traz a sessão
@@ -69,6 +72,7 @@ mod android_impl {
                 profile: None,
                 target: 0,
                 rom_gfx: None,
+                wild: None,
                 link: None,
                 link_pending: None,
                 link_cancel: None,
@@ -167,6 +171,9 @@ mod android_impl {
         emu.profile = games::detect(&emu.gba.bus.cartridge.game_code());
         // Localiza as tabelas de sprites na ROM (pro painel do hunter).
         emu.rom_gfx = RomGfx::locate(&emu.gba.bus.cartridge.rom);
+        emu.wild = emu
+            .profile
+            .and_then(|_| WildData::locate(&emu.gba.bus.cartridge.rom));
         emu.hunter = Hunter::new();
         emu.egg_counter = EggCounter::default();
         emu.hunting = false;
@@ -825,6 +832,121 @@ mod android_impl {
         JNI_TRUE
     }
 
+    /// Pokémon da zona atual do jogador (vazio se não está num mapa).
+    fn zone_mons(emu: &mut Emu) -> Vec<WildMon> {
+        let (Some(data), Some(profile)) = (emu.wild, emu.profile) else {
+            return Vec::new();
+        };
+        data.zone(&mut emu.gba, profile)
+            .map(|z| data.mons(&emu.gba.bus.cartridge.rom, z))
+            .unwrap_or_default()
+    }
+
+    /// Zona atual e o que aparece nela, pra caça por espécie. A 1ª linha é o nome
+    /// da zona; cada uma das outras é um Pokémon, com campos separados por tab:
+    /// `espécie, nome, chance %, nível mín., nível máx., habitat, preparo`.
+    /// Vazio = o jogador não está num mapa (save não carregado).
+    ///
+    /// # Safety
+    /// `handle` válido.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_huntZone(
+        mut env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        lang: JString,
+    ) -> jstring {
+        let lang = lang_of(&mut env, &lang);
+        let text = emu(handle).and_then(|emu| {
+            let (data, profile) = (emu.wild?, emu.profile?);
+            let zone = data.zone(&mut emu.gba, profile)?;
+            let rom = &emu.gba.bus.cartridge.rom;
+            let mut out = data.zone_name(rom, zone).unwrap_or_else(|| "—".into());
+            for m in data.mons(rom, zone) {
+                out.push_str(&format!(
+                    "\n{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    m.species,
+                    data.species_name(rom, m.species).unwrap_or_default(),
+                    m.chance,
+                    m.min_level,
+                    m.max_level,
+                    m.habitat.title(lang),
+                    m.habitat.tip(lang),
+                ));
+            }
+            Some(out)
+        });
+        jstr(&env, &text.unwrap_or_default())
+    }
+
+    /// Inicia a caça por espécie no Pokémon `i` da lista do `huntZone`. `species`
+    /// confere que a zona ainda é a mesma da lista. Devolve o índice do alvo do
+    /// perfil que conduz a caça, ou -1 se não deu.
+    ///
+    /// # Safety
+    /// `handle` válido.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_huntStartSpecies(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        i: jint,
+        species: jint,
+    ) -> jint {
+        let start = || {
+            let emu = emu(handle)?;
+            let mons = zone_mons(emu);
+            let mon = *mons.get(usize::try_from(i).ok()?)?;
+            let method = mon.habitat.method();
+            let target = emu
+                .profile?
+                .targets
+                .iter()
+                .position(|t| t.method == method)?;
+            if jint::from(mon.species) != species {
+                return None;
+            }
+            emu.target = target;
+            emu.hunter = Hunter::for_species(SpeciesGoal::new(mon, &mons));
+            emu.hunting = true;
+            Some(target as jint)
+        };
+        start().unwrap_or(-1)
+    }
+
+    /// Nome da espécie (índice interno), como na ROM. Vazio se não der.
+    ///
+    /// # Safety
+    /// `handle` válido.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_speciesName(
+        env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        species: jint,
+    ) -> jstring {
+        let name = emu(handle).and_then(|e| {
+            e.wild?
+                .species_name(&e.gba.bus.cartridge.rom, u16::try_from(species).ok()?)
+        });
+        jstr(&env, &name.unwrap_or_default())
+    }
+
+    /// Título (`body` falso) ou passo a passo da ajuda da caça por espécie.
+    ///
+    /// # Safety
+    /// Chamado pela JVM.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_speciesHelp(
+        mut env: JNIEnv,
+        _class: JClass,
+        lang: JString,
+        body: jboolean,
+    ) -> jstring {
+        let help = auroragba_shiny::help::species_help(lang_of(&mut env, &lang));
+        jstr(&env, if body != 0 { &help.body } else { help.title })
+    }
+
     /// Para a caça (sem resetar contadores).
     ///
     /// # Safety
@@ -904,10 +1026,13 @@ mod android_impl {
                 emu.hunting = false;
                 HUNT_CANNOT_WALK
             }
-            // Só na caça por espécie, que o Android ainda não oferece.
-            CheckResult::Found | CheckResult::WrongSpot => {
+            CheckResult::Found => {
                 emu.hunting = false;
-                HUNT_CONTINUE
+                HUNT_FOUND
+            }
+            CheckResult::WrongSpot => {
+                emu.hunting = false;
+                HUNT_WRONG_SPOT
             }
             CheckResult::NotReady | CheckResult::NotShiny => HUNT_CONTINUE,
         }
@@ -922,6 +1047,8 @@ mod android_impl {
     const HUNT_EGG_WAITING: jint = 5;
     const HUNT_DAYCARE_EMPTY: jint = 6;
     const HUNT_CANNOT_WALK: jint = 7;
+    const HUNT_FOUND: jint = 8;
+    const HUNT_WRONG_SPOT: jint = 9;
 
     /// Número de tentativas (resets) da caça atual.
     ///
@@ -998,32 +1125,54 @@ mod android_impl {
         target: jint,
         shiny: jboolean,
     ) -> jintArray {
+        let Some(emu) = emu(handle) else {
+            return sprite_argb(&env, None, 0, false);
+        };
+        let Some(profile) = emu.profile else {
+            return sprite_argb(&env, None, 0, false);
+        };
+        let Some(t) = profile.targets.get(target as usize) else {
+            return sprite_argb(&env, None, 0, false);
+        };
+        let species = if let Some(goal) = emu.hunter.goal().filter(|_| !emu.hunter.found) {
+            goal.mon.species
+        } else if t.species != 0 {
+            t.species
+        } else {
+            emu.hunter.last_species
+        };
+        sprite_argb(&env, Some(emu), species, shiny != 0)
+    }
+
+    /// Sprite de frente da espécie, na paleta normal (mesmo formato do
+    /// `huntTargetSprite`).
+    ///
+    /// # Safety
+    /// `handle` válido.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_auroragba_NativeBridge_speciesSprite(
+        env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        species: jint,
+    ) -> jintArray {
+        sprite_argb(&env, emu(handle).map(|e| &*e), species as u16, false)
+    }
+
+    /// Sprite 64×64 em ARGB8888; array vazio se não der.
+    fn sprite_argb(env: &JNIEnv, emu: Option<&Emu>, species: u16, shiny: bool) -> jintArray {
         let empty = || {
             env.new_int_array(0)
                 .map(|a| a.into_raw())
                 .unwrap_or(std::ptr::null_mut())
         };
-        let Some(emu) = emu(handle) else {
+        let Some((emu, gfx)) = emu.and_then(|e| Some((e, e.rom_gfx?))) else {
             return empty();
-        };
-        let Some(profile) = emu.profile else {
-            return empty();
-        };
-        let Some(t) = profile.targets.get(target as usize) else {
-            return empty();
-        };
-        let Some(gfx) = emu.rom_gfx else {
-            return empty();
-        };
-        let species = if t.species != 0 {
-            t.species
-        } else {
-            emu.hunter.last_species
         };
         if species == 0 {
             return empty();
         }
-        let Some(sprite) = gfx.decode_front(&emu.gba.bus.cartridge.rom, species, shiny != 0) else {
+        let Some(sprite) = gfx.decode_front(&emu.gba.bus.cartridge.rom, species, shiny) else {
             return empty();
         };
         // RGBA (bytes) → ARGB (i32 por pixel) pro Bitmap.ARGB_8888 do Android.

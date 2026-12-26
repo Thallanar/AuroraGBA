@@ -227,4 +227,18 @@
         <item quantity="many">%d estados importados da pasta</item>
         <item quantity="other">%d estados importados da pasta</item>
     </plurals>
+    <string name="hunt_zone_tab">Pokémon da zona</string>
+    <string name="hunt_zone_here">Você está em</string>
+    <string name="hunt_zone_none">Carregue seu save no jogo para ver os Pokémon da zona.</string>
+    <string name="hunt_zone_empty">Nenhum Pokémon selvagem aparece aqui. Vá para uma rota ou caverna e abra esta tela de novo.</string>
+    <string name="hunt_zone_tip">Escolha um Pokémon que aparece onde você está. A caça para assim que ele surgir, shiny ou não.</string>
+    <string name="hunt_zone_pick">Escolha um Pokémon</string>
+    <string name="hunt_level">nv. %1$s</string>
+    <string name="hunt_encounters">Encontros</string>
+    <string name="hunt_encounters_inline">Encontros %1$s</string>
+    <string name="hunt_chance_species">Chance acumulada (%1$d%% cada)</string>
+    <string name="hunt_found_species_title">Apareceu!</string>
+    <string name="hunt_found_species_sub">%1$s · %2$s encontros · controle devolvido</string>
+    <string name="hunt_wrong_spot_title">Lugar errado</string>
+    <string name="hunt_wrong_spot_msg">Só estão aparecendo Pokémon de outro lugar da zona. Confira se você está na grama, na água ou com a vara certa e comece a caça de novo.</string>
 </resources>

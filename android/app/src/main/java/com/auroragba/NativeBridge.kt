@@ -128,6 +128,29 @@ object NativeBridge {
     const val HUNT_EGG_WAITING = 5
     const val HUNT_DAYCARE_EMPTY = 6
     const val HUNT_CANNOT_WALK = 7
+    /** Caça por espécie: o Pokémon escolhido apareceu (a caça parou). */
+    const val HUNT_FOUND = 8
+    /** Caça por espécie: só vêm Pokémon de outro habitat (a caça parou). */
+    const val HUNT_WRONG_SPOT = 9
+
+    /**
+     * Zona atual e o que aparece nela. 1ª linha: nome da zona; as outras, um
+     * Pokémon cada, separado por tab: espécie, nome, chance, nível mínimo, nível
+     * máximo, habitat, preparo. Vazio se o jogador não está num mapa.
+     */
+    external fun huntZone(handle: Long, lang: String): String
+
+    /** Caça por espécie no Pokémon [i] do [huntZone]; devolve o alvo ou -1. */
+    external fun huntStartSpecies(handle: Long, i: Int, species: Int): Int
+
+    /** Nome da espécie (índice interno). */
+    external fun speciesName(handle: Long, species: Int): String
+
+    /** Sprite normal da espécie, no formato do [huntTargetSprite]. */
+    external fun speciesSprite(handle: Long, species: Int): IntArray
+
+    /** Ajuda da caça por espécie: o título ou, com [body], o passo a passo. */
+    external fun speciesHelp(lang: String, body: Boolean): String
 
     /**
      * Passos pra chocar o próximo ovo do time: 0 = chocando agora, -1 = sem ovo

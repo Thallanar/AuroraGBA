@@ -33,7 +33,30 @@ class HuntViews(private val act: Activity, private val host: Host) {
     private fun label(res: Int, sizeSp: Float, color: Int = Pal.TEXT, bold: Boolean = false) =
         ui.text(host.tr(res), sizeSp, color, bold).also { statics += it to res }
 
-    fun relabel() = statics.forEach { (view, res) -> view.text = host.tr(res) }
+    fun relabel() {
+        statics.forEach { (view, res) -> view.text = host.tr(res) }
+        relabelMode()
+    }
+
+    /** Chance por encontro (%) na caça por espécie; `null` = caça de shiny. */
+    private var speciesChance: Int? = null
+
+    /**
+     * Ajusta as vistas ao tipo de caça. Por espécie ([chance] em % por encontro)
+     * a cor não importa: some o sprite shiny e o SV, e conta encontros.
+     */
+    fun setMode(chance: Int?) {
+        speciesChance = chance
+        val shinyOnly = if (chance == null) View.VISIBLE else View.GONE
+        for (v in listOf(pShinyCard, pBestCard, lShinyCard, lBest)) v.visibility = shinyOnly
+        relabelMode()
+    }
+
+    private fun relabelMode() {
+        val chance = speciesChance
+        pAttemptsLabel.text = host.tr(if (chance == null) R.string.hunt_attempts else R.string.hunt_encounters)
+        pChanceLabel.text = if (chance == null) host.tr(R.string.hunt_chance) else host.tr(R.string.hunt_chance_species, chance)
+    }
 
     // ── Retrato ──────────────────────────────────────────────────────────────
 
@@ -45,6 +68,10 @@ class HuntViews(private val act: Activity, private val host: Host) {
     private val pChance = ui.text("", 15f, Pal.ACCENT, bold = true)
     private val pBarFill = View(act).apply { background = ui.rounded(Pal.ACCENT, 4) }
     private val pBarRest = View(act)
+    private val pAttemptsLabel = ui.text(host.tr(R.string.hunt_attempts), 12f, Pal.MUTED)
+    private val pChanceLabel = ui.text(host.tr(R.string.hunt_chance), 12f, Pal.MUTED)
+    private val pShinyCard = spriteCard(pSpriteShiny, R.string.hunt_sprite_goal, highlight = true)
+    private val pBestCard = statCard(label(R.string.hunt_best_sv, 12f, Pal.MUTED), R.string.hunt_shiny_lt8, pBest)
 
     val panel: LinearLayout = ui.box(true, 14).apply {
         setBackgroundColor(Pal.BG)
@@ -61,18 +88,18 @@ class HuntViews(private val act: Activity, private val host: Host) {
 
         addView(ui.box(false, 10).apply {
             addView(spriteCard(pSpriteNormal, R.string.hunt_normal, highlight = false), ui.lp(0, Ui.WRAP, 1f))
-            addView(spriteCard(pSpriteShiny, R.string.hunt_sprite_goal, highlight = true), ui.lp(0, Ui.WRAP, 1f))
+            addView(pShinyCard, ui.lp(0, Ui.WRAP, 1f))
         })
 
         addView(ui.box(false, 10).apply {
-            addView(statCard(R.string.hunt_attempts, null, pAttempts), ui.lp(0, Ui.WRAP, 1f))
-            addView(statCard(R.string.hunt_best_sv, R.string.hunt_shiny_lt8, pBest), ui.lp(0, Ui.WRAP, 1f))
+            addView(statCard(pAttemptsLabel, null, pAttempts), ui.lp(0, Ui.WRAP, 1f))
+            addView(pBestCard, ui.lp(0, Ui.WRAP, 1f))
         })
 
         addView(ui.card(8, 14).apply {
             addView(ui.box(false, 8).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(label(R.string.hunt_chance, 12f, Pal.MUTED), ui.lp(0, Ui.WRAP, 1f))
+                addView(pChanceLabel, ui.lp(0, Ui.WRAP, 1f))
                 addView(pChance)
             })
             addView(LinearLayout(act).apply {
@@ -94,6 +121,7 @@ class HuntViews(private val act: Activity, private val host: Host) {
     private val lChance = ui.text("", 13f, Pal.ACCENT, bold = true)
     private val lSpriteNormal = sprite(56)
     private val lSpriteShiny = sprite(56)
+    private val lShinyCard = smallSpriteCard(lSpriteShiny, R.string.hunt_shiny_short, highlight = true)
 
     val overlay: FrameLayout = FrameLayout(act).apply {
         val pill = ui.box(false, 16).apply {
@@ -114,7 +142,7 @@ class HuntViews(private val act: Activity, private val host: Host) {
         })
         addView(ui.box(true, 12).apply {
             addView(smallSpriteCard(lSpriteNormal, R.string.hunt_normal, highlight = false))
-            addView(smallSpriteCard(lSpriteShiny, R.string.hunt_shiny_short, highlight = true))
+            addView(lShinyCard)
         }, FrameLayout.LayoutParams(ui.dp(105), Ui.WRAP, Gravity.START or Gravity.CENTER_VERTICAL).apply {
             marginStart = ui.dp(12)
         })
@@ -125,6 +153,7 @@ class HuntViews(private val act: Activity, private val host: Host) {
 
     // ── Aviso de shiny encontrado ────────────────────────────────────────────
 
+    private val foundTitle = ui.text("", 14f, bold = true)
     private val foundSub = ui.text("", 12f, Pal.MUTED)
     private val hideBanner = Runnable { banner.visibility = View.GONE }
 
@@ -136,7 +165,7 @@ class HuntViews(private val act: Activity, private val host: Host) {
         visibility = View.GONE
         addView(ui.icon(R.drawable.ic_sparkle, Pal.ACCENT, 22))
         addView(ui.box(true, 1).apply {
-            addView(label(R.string.hunt_found_title, 14f, bold = true))
+            addView(foundTitle)
             addView(foundSub)
         }, ui.lp(0, Ui.WRAP, 1f))
         addView(label(R.string.menu_save_state, 13f, Pal.ON_ACCENT, bold = true).apply {
@@ -152,9 +181,10 @@ class HuntViews(private val act: Activity, private val host: Host) {
         })
     }
 
-    /** Mostra o aviso no topo por alguns segundos (o jogo segue rodando). */
-    fun showFound(target: String, attempts: String) {
-        foundSub.text = host.tr(R.string.hunt_found_sub, target, attempts)
+    /** Mostra o aviso ([shiny] ou a espécie escolhida) no topo por alguns segundos (o jogo segue rodando). */
+    fun showFound(target: String, attempts: String, shiny: Boolean) {
+        foundTitle.text = host.tr(if (shiny) R.string.hunt_found_title else R.string.hunt_found_species_title)
+        foundSub.text = host.tr(if (speciesChance == null) R.string.hunt_found_sub else R.string.hunt_found_species_sub, target, attempts)
         banner.visibility = View.VISIBLE
         handler.removeCallbacks(hideBanner)
         handler.postDelayed(hideBanner, FOUND_BANNER_MS)
@@ -172,7 +202,7 @@ class HuntViews(private val act: Activity, private val host: Host) {
         pBarFill.requestLayout()
 
         lTarget.text = target
-        lAttempts.text = host.tr(R.string.hunt_attempts_inline, attempts)
+        lAttempts.text = host.tr(if (speciesChance == null) R.string.hunt_attempts_inline else R.string.hunt_encounters_inline, attempts)
         lBest.text = host.tr(R.string.hunt_sv_inline, best)
         lChance.text = chanceText
 
@@ -220,9 +250,9 @@ class HuntViews(private val act: Activity, private val host: Host) {
         addView(label(labelRes, 12f, if (highlight) Pal.ACCENT else Pal.MUTED, bold = highlight).apply { gravity = Gravity.CENTER })
     }
 
-    private fun statCard(titleRes: Int, noteRes: Int?, value: TextView) = ui.card(4, 12).apply {
+    private fun statCard(title: TextView, noteRes: Int?, value: TextView) = ui.card(4, 12).apply {
         addView(ui.box(false, 4).apply {
-            addView(label(titleRes, 12f, Pal.MUTED))
+            addView(title)
             if (noteRes != null) addView(label(noteRes, 12f, Pal.FAINT))
         })
         addView(value)

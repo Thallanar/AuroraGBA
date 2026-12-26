@@ -37,8 +37,9 @@ class PipStrip(act: Activity, private val host: Host) : LinearLayout(act) {
 
     fun showHunting(target: String, attempts: String) = paint(Pal.BG, Pal.TEXT, null, target, attempts)
 
-    fun showFound(attempts: String) =
-        paint(Pal.ACCENT, Pal.ON_ACCENT, R.drawable.ic_sparkle, host.tr(R.string.pip_shiny), attempts)
+    /** Achou: "Shiny!" ou, na caça por espécie, o [name] do Pokémon. */
+    fun showFound(name: String?, attempts: String) =
+        paint(Pal.ACCENT, Pal.ON_ACCENT, R.drawable.ic_sparkle, name ?: host.tr(R.string.pip_shiny), attempts)
 
     fun showStopped() = paint(WARN, ON_WARN, R.drawable.ic_warning, host.tr(R.string.pip_stopped), "")
 

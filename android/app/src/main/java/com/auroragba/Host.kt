@@ -86,6 +86,11 @@ interface Host {
     fun startHunt(i: Int)
     /** "Como usar" do alvo [i]; [onStart] inicia a caça a partir da ajuda. */
     fun huntHelp(i: Int, onStart: () -> Unit)
+    /** Zona atual do jogador (`null` = o save ainda não carregou). */
+    val huntZone: HuntZone?
+    fun startSpeciesHunt(mon: ZoneMon)
+    /** "Como usar" da caça por espécie. */
+    fun speciesHelp(name: String, onStart: () -> Unit)
     /** Escolha de alvo fechou; [toMenu] = voltou pela seta (reabre o menu). */
     fun onHunterClosed(toMenu: Boolean)
     /** Aviso de time cheio fechou; [pickOther] = quer escolher outro alvo. */

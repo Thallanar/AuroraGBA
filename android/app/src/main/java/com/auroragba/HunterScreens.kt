@@ -2,11 +2,14 @@ package com.auroragba
 
 import android.app.Activity
 import android.app.Dialog
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
@@ -22,6 +25,15 @@ class HuntTarget(val name: String, val kind: Int) {
         const val EGG = 5
     }
 }
+
+/** Um Pokémon da zona atual; [index] é a posição na lista do `huntZone`. */
+class ZoneMon(
+    val index: Int, val species: Int, val name: String, val chance: Int, val levels: String,
+    val habitat: String, val tip: String, val sprite: IntArray,
+)
+
+/** Onde o jogador está e o que aparece ali. */
+class HuntZone(val name: String, val mons: List<ZoneMon>)
 
 /** Tela cheia com cabeçalho (seta + título/subtítulo) e corpo rolável; base das telas do Hunter. */
 private abstract class HunterDialog(protected val act: Activity, protected val host: Host) {
@@ -73,13 +85,20 @@ private abstract class HunterDialog(protected val act: Activity, protected val h
 }
 
 /**
- * Escolha do alvo: aviso de salvar na frente do alvo, alvos agrupados
+ * Escolha do alvo, em duas abas: caça de shiny e "Pokémon da zona" (para no
+ * Pokémon escolhido entre os que aparecem onde o jogador está).
+ *
+ * Aba de shiny: aviso de salvar na frente do alvo, alvos agrupados
  * (lendários, iniciais, presentes, selvagem) e, embaixo, "Como usar" + "Caçar X".
  */
 class HuntTargetScreen(act: Activity, host: Host) {
     private val impl = object : HunterDialog(act, host) {
         private val targets = host.huntTargetList()
         private var selected = 0
+        private val zone = host.huntZone
+        private var bySpecies = false
+        private var mon: ZoneMon? = null
+        private val monTiles = mutableListOf<Pair<View, ZoneMon>>()
         private val goButton = ui.accentButton("") { start() }
         private val tiles = mutableListOf<android.widget.TextView>()
         // Dica do topo: a de sempre, ou a do cassino quando o alvo é um prêmio.
@@ -98,22 +117,16 @@ class HuntTargetScreen(act: Activity, host: Host) {
                     addView(ui.icon(R.drawable.ic_info, Pal.ACCENT, 20))
                     addView(tip, ui.lp(0, Ui.WRAP, 1f))
                 })
-                val groups = listOf(
-                    HuntTarget.LEGENDARY to R.string.hunt_group_legendary,
-                    HuntTarget.STARTER to R.string.hunt_group_starter,
-                    HuntTarget.GIFT to R.string.hunt_group_gift,
-                    HuntTarget.GAME_CORNER to R.string.hunt_group_casino,
-                    HuntTarget.EGG to R.string.hunt_group_egg,
-                    HuntTarget.WILD to R.string.hunt_group_wild,
-                )
-                for ((kind, titleRes) in groups) {
-                    val idx = targets.indices.filter { targets[it].kind == kind }
-                    if (idx.isEmpty()) continue
-                    addView(ui.box(true, 6).apply {
-                        addView(ui.sectionLabel(t(titleRes)))
-                        addView(grid(idx))
-                    })
-                }
+                val shinyTab = shinyList()
+                val zoneTab = zoneList().apply { visibility = View.GONE }
+                addView(ui.segmented(listOf(t(R.string.hunt_shiny_short), t(R.string.hunt_zone_tab)), 0) { i ->
+                    bySpecies = i == 1
+                    shinyTab.visibility = if (bySpecies) View.GONE else View.VISIBLE
+                    zoneTab.visibility = if (bySpecies) View.VISIBLE else View.GONE
+                    paint()
+                })
+                addView(shinyTab)
+                addView(zoneTab)
             }
             val footer = ui.box(false, 10).apply {
                 setBackgroundColor(Pal.BG)
@@ -124,7 +137,7 @@ class HuntTargetScreen(act: Activity, host: Host) {
                     addView(ui.text("?", 20f, bold = true).apply {
                         layoutParams = FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER)
                     })
-                    setOnClickListener { host.huntHelp(selected) { start() } }
+                    setOnClickListener { help() }
                 }, LinearLayout.LayoutParams(ui.dp(56), ui.dp(52)))
                 addView(goButton, ui.lp(0, ui.dp(52), 1f))
             }
@@ -132,25 +145,88 @@ class HuntTargetScreen(act: Activity, host: Host) {
             show(t(R.string.hunter_title), t(R.string.hunt_pick_sub, host.huntGame), body, footer)
         }
 
-        private fun grid(indices: List<Int>) = GridLayout(act).apply {
+        private fun shinyList() = ui.box(true, 16).apply {
+            val groups = listOf(
+                HuntTarget.LEGENDARY to R.string.hunt_group_legendary,
+                HuntTarget.STARTER to R.string.hunt_group_starter,
+                HuntTarget.GIFT to R.string.hunt_group_gift,
+                HuntTarget.GAME_CORNER to R.string.hunt_group_casino,
+                HuntTarget.EGG to R.string.hunt_group_egg,
+                HuntTarget.WILD to R.string.hunt_group_wild,
+            )
+            for ((kind, titleRes) in groups) {
+                val idx = targets.indices.filter { targets[it].kind == kind }
+                if (idx.isEmpty()) continue
+                addView(ui.box(true, 6).apply {
+                    addView(ui.sectionLabel(t(titleRes)))
+                    addView(grid(idx))
+                })
+            }
+        }
+
+        /** O que aparece na zona atual, por jeito de encontrar. */
+        private fun zoneList() = ui.box(true, 16).apply {
+            if (zone == null) {
+                addView(ui.text(t(R.string.hunt_zone_none), 14f, Pal.MUTED))
+                return@apply
+            }
+            addView(ui.box(true, 2).apply {
+                addView(ui.sectionLabel(t(R.string.hunt_zone_here)))
+                addView(ui.text(zone.name, 20f, bold = true))
+            })
+            if (zone.mons.isEmpty()) addView(ui.text(t(R.string.hunt_zone_empty), 14f, Pal.MUTED))
+            for ((habitat, mons) in zone.mons.groupBy { it.habitat }) {
+                addView(ui.box(true, 6).apply {
+                    addView(ui.sectionLabel(habitat))
+                    addView(tileGrid(mons.map(::monTile)))
+                })
+            }
+        }
+
+        private fun monTile(m: ZoneMon) = ui.box(false, 8).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ui.dp(64)
+            setPadding(ui.dp(6), ui.dp(4), ui.dp(8), ui.dp(4))
+            addView(ImageView(act).apply {
+                if (m.sprite.size >= 64 * 64) {
+                    val bmp = Bitmap.createBitmap(m.sprite, 64, 64, Bitmap.Config.ARGB_8888)
+                    setImageDrawable(BitmapDrawable(act.resources, bmp).apply { isFilterBitmap = false })
+                }
+            }, LinearLayout.LayoutParams(ui.dp(52), ui.dp(52)))
+            addView(ui.box(true, 2).apply {
+                addView(ui.text(m.name, 14f, bold = true))
+                addView(ui.text("${m.chance}% · ${t(R.string.hunt_level, m.levels)}", 12f, Pal.MUTED))
+            }, ui.lp(0, Ui.WRAP, 1f))
+            setOnClickListener { mon = m; paint() }
+            monTiles += this to m
+        }
+
+        private fun grid(indices: List<Int>) = tileGrid(indices.map { i ->
+            ui.text(targets[i].name, 14f, bold = true).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = ui.dp(44)
+                setPadding(ui.dp(14), 0, ui.dp(14), 0)
+                tag = i
+                setOnClickListener { selected = i; paint() }
+                tiles += this
+            }
+        })
+
+        private fun tileGrid(views: List<View>) = GridLayout(act).apply {
             columnCount = 2
             val gap = ui.dp(3)
-            for (i in indices) {
-                val tile = ui.text(targets[i].name, 14f, bold = true).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    minHeight = ui.dp(44)
-                    setPadding(ui.dp(14), 0, ui.dp(14), 0)
-                    tag = i
-                    setOnClickListener { selected = i; paint() }
-                }
-                tiles += tile
-                addView(tile, GridLayout.LayoutParams(
+            for (view in views) {
+                addView(view, GridLayout.LayoutParams(
                     GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f),
                 ).apply {
                     width = 0
                     setMargins(gap, gap, gap, gap)
                 })
             }
+            // Com um item só, a coluna vazia não pode dar a largura toda a ele.
+            if (views.size == 1) addView(View(act), GridLayout.LayoutParams(
+                GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f),
+            ).apply { width = 0; height = 0; setMargins(gap, gap, gap, gap) })
         }
 
         private fun paint() {
@@ -158,6 +234,17 @@ class HuntTargetScreen(act: Activity, host: Host) {
                 val on = tile.tag == selected
                 tile.background = ui.touchable(ui.rounded(if (on) Pal.ACCENT_SOFT else Pal.SURFACE, 12, if (on) Pal.ACCENT else Pal.SURFACE, 2))
                 tile.setTextColor(if (on) Pal.ACCENT else Pal.TEXT)
+            }
+            for ((tile, m) in monTiles) {
+                val on = m === mon
+                tile.background = ui.touchable(ui.rounded(if (on) Pal.ACCENT_SOFT else Pal.SURFACE, 12, if (on) Pal.ACCENT else Pal.SURFACE, 2))
+            }
+            goButton.isEnabled = !bySpecies || mon != null
+            goButton.alpha = if (goButton.isEnabled) 1f else 0.4f
+            if (bySpecies) {
+                goButton.text = mon?.let { t(R.string.hunt_go, it.name) } ?: t(R.string.hunt_zone_pick)
+                tip.text = mon?.tip ?: t(R.string.hunt_zone_tip)
+                return
             }
             val target = targets.getOrNull(selected)
             goButton.text = t(R.string.hunt_go, target?.name ?: "")
@@ -168,8 +255,14 @@ class HuntTargetScreen(act: Activity, host: Host) {
             }
         }
 
+        private fun help() {
+            if (!bySpecies) return host.huntHelp(selected) { start() }
+            host.speciesHelp(mon?.name ?: t(R.string.hunt_zone_tab)) { if (mon != null) start() }
+        }
+
         private fun start() {
-            host.startHunt(selected)
+            val m = mon
+            if (bySpecies && m != null) host.startSpeciesHunt(m) else host.startHunt(selected)
             closingToMenu = false
             dialog.dismiss()
         }

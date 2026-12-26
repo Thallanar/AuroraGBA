@@ -308,6 +308,8 @@ class MainActivity : Activity(), Host {
     // Comandos do menu (thread GL processa): iniciar caça num alvo (-1 = nenhum)
     // e parar.
     private val pendingHuntStart = AtomicInteger(-1)
+    // Caça por espécie pedida pelo menu (thread GL processa).
+    private val pendingSpeciesHunt = AtomicReference<ZoneMon?>(null)
     private val pendingHuntStop = AtomicBoolean(false)
     @Volatile private var hunting = false
 
@@ -320,6 +322,13 @@ class MainActivity : Activity(), Host {
     // Ajuda "Como usar" de cada alvo (mesmo índice de huntTargets), lida junto
     // com os alvos na thread GL pra a UI não tocar no emulador.
     @Volatile private var huntHelps: Array<HuntHelp> = emptyArray()
+
+    @Volatile private var speciesHelp: HuntHelp? = null
+    // Zona do jogador, lida ao abrir a escolha de alvo.
+    @Volatile override var huntZone: HuntZone? = null
+        private set
+    // Chance por encontro (%) da caça por espécie em andamento; `null` = shiny.
+    @Volatile private var speciesChance: Int? = null
 
     /** Ajuda de um alvo: título do modo, passo a passo e vídeo (nome-base ou ""). */
     private class HuntHelp(val title: String, val body: String, val video: String)
@@ -1395,7 +1404,19 @@ class MainActivity : Activity(), Host {
         huntTargets.indices.map { HuntTarget(huntTargets[it], huntKinds.getOrElse(it) { HuntTarget.GIFT }) }
 
     override fun startHunt(i: Int) = beginHunt(i)
-    override fun huntHelp(i: Int, onStart: () -> Unit) = showHuntHelp(i, onStart)
+    override fun huntHelp(i: Int, onStart: () -> Unit) {
+        showHuntHelp(huntHelps.getOrNull(i) ?: return, huntTargets[i], onStart)
+    }
+
+    override fun startSpeciesHunt(mon: ZoneMon) {
+        currentTargetName = mon.name
+        resetHuntStats(mon.chance)
+        pendingSpeciesHunt.set(mon)
+    }
+
+    override fun speciesHelp(name: String, onStart: () -> Unit) {
+        showHuntHelp(speciesHelp ?: return, name, onStart)
+    }
 
     override fun onHunterClosed(toMenu: Boolean) {
         hunterOpen = false
@@ -1578,25 +1599,35 @@ class MainActivity : Activity(), Host {
         }
         pauseForMenu()
         hunterOpen = true
-        HuntTargetScreen(this, this).show()
+        // A zona vem da memória do jogo, que só a thread GL lê.
+        glView.queueEvent {
+            huntZone = loadHuntZone()
+            runOnUiThread { if (!isFinishing) HuntTargetScreen(this, this).show() }
+        }
     }
 
     /** Pede à thread GL pra começar a caça no alvo `i`. */
     private fun beginHunt(i: Int) {
         currentTargetName = huntTargets[i]
         currentTargetIndex = i
-        statAttempts = 0
-        statSpecies = 0
-        statBestSV = 0xFFFF
+        resetHuntStats(null)
         pendingHuntStart.set(i)
     }
 
+    /** Zera as stats da próxima caça; [chance] = % por encontro na por espécie. */
+    private fun resetHuntStats(chance: Int?) {
+        statAttempts = 0
+        statSpecies = 0
+        statBestSV = 0xFFFF
+        speciesChance = chance
+        huntViews.setMode(chance)
+    }
+
     /**
-     * Modal de ajuda do alvo `i`: passo a passo e, logo abaixo, o vídeo de exemplo
+     * Modal de ajuda do alvo [name]: passo a passo e, logo abaixo, o vídeo de exemplo
      * em loop (quando o modo tem vídeo). Daqui já dá pra iniciar a caça.
      */
-    private fun showHuntHelp(i: Int, onStart: () -> Unit) {
-        val help = huntHelps.getOrNull(i) ?: return
+    private fun showHuntHelp(help: HuntHelp, name: String, onStart: () -> Unit) {
         val dp = resources.displayMetrics.density
         val pad = (16 * dp).toInt()
         val column = LinearLayout(this).apply {
@@ -1604,7 +1635,7 @@ class MainActivity : Activity(), Host {
             setPadding(pad, pad / 2, pad, 0)
         }
         column.addView(TextView(this).apply {
-            text = huntTargets[i]
+            text = name
             textSize = 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
@@ -1673,7 +1704,8 @@ class MainActivity : Activity(), Host {
     /** Atualiza painel (retrato) e sobreposição (paisagem) com as stats publicadas. */
     private fun updateHuntViews() {
         val best = if (statBestSV == 0xFFFF) "—" else statBestSV.toString()
-        val prob = 1.0 - Math.pow(1.0 - 1.0 / 8192.0, statAttempts.toDouble())
+        val each = speciesChance?.let { it / 100.0 } ?: (1.0 / 8192.0)
+        val prob = 1.0 - Math.pow(1.0 - each, statAttempts.toDouble())
         val pct = java.text.NumberFormat.getPercentInstance(L10n.locale(l10n)).apply {
             minimumFractionDigits = 1
             maximumFractionDigits = 1
@@ -1946,7 +1978,22 @@ class MainActivity : Activity(), Host {
                 NativeBridge.huntHelpVideo(handle, it),
             )
         }
+        speciesHelp = HuntHelp(NativeBridge.speciesHelp(lang, false), NativeBridge.speciesHelp(lang, true), "")
         Log.i(TAG, "shiny hunter: $huntGameName, $n alvos ($lang)")
+    }
+
+    /** Zona atual do jogador e o que aparece nela, com sprites (thread GL). */
+    private fun loadHuntZone(): HuntZone? {
+        val lines = NativeBridge.huntZone(handle, L10n.locale(l10n).language).split('\n')
+        if (lines[0].isEmpty()) return null
+        return HuntZone(lines[0], lines.drop(1).mapIndexed { i, line ->
+            val f = line.split('\t')
+            val species = f[0].toInt()
+            ZoneMon(
+                i, species, f[1], f[2].toInt(), if (f[3] == f[4]) f[3] else "${f[3]}–${f[4]}",
+                f[5], f[6], NativeBridge.speciesSprite(handle, species),
+            )
+        })
     }
 
     /** Lê o contador de passos do ovo e atualiza o selo da tela quando muda. */
@@ -1988,18 +2035,22 @@ class MainActivity : Activity(), Host {
             .takeIf { it.isNotEmpty() }
     }
 
-    /** Chamado na thread GL quando a caça acha o shiny: para e avisa a UI. */
-    private fun onHuntFinished() {
+    /**
+     * Chamado na thread GL quando a caça acha o alvo ([shiny], ou a espécie
+     * escolhida): para e avisa a UI.
+     */
+    private fun onHuntFinished(shiny: Boolean) {
         hunting = false
         val n = statAttempts
-        val name = currentTargetName
+        // Por espécie, o shiny que parou a caça pode ser de outra.
+        val name = if (speciesChance == null) currentTargetName else NativeBridge.speciesName(handle, statSpecies)
         runOnUiThread {
             stopHuntUI()
             if (inPip) {
-                pipStrip.showFound(count(n))
+                pipStrip.showFound(if (shiny) null else name, count(n))
                 vibrateFound()
             }
-            whenFullScreen { huntViews.showFound(name, count(n)) }
+            whenFullScreen { huntViews.showFound(name, count(n), shiny) }
         }
     }
 
@@ -2342,8 +2393,12 @@ class MainActivity : Activity(), Host {
             }
 
             // Comandos da caça (menu).
-            val startTarget = pendingHuntStart.getAndSet(-1)
-            if (startTarget >= 0 && romLoaded && NativeBridge.huntStart(handle, startTarget)) {
+            var startTarget = pendingHuntStart.getAndSet(-1)
+            if (startTarget >= 0 && !(romLoaded && NativeBridge.huntStart(handle, startTarget))) startTarget = -1
+            pendingSpeciesHunt.getAndSet(null)?.let {
+                if (romLoaded) startTarget = NativeBridge.huntStartSpecies(handle, it.index, it.species)
+            }
+            if (startTarget >= 0) {
                 huntTarget = startTarget
                 refreshHuntSprites()
                 hunting = true
@@ -2404,7 +2459,10 @@ class MainActivity : Activity(), Host {
                     buf.rewind()
                     publishHuntStats()
                     when (step) {
-                        NativeBridge.HUNT_SHINY -> onHuntFinished()
+                        NativeBridge.HUNT_SHINY -> onHuntFinished(shiny = true)
+                        NativeBridge.HUNT_FOUND -> onHuntFinished(shiny = false)
+                        NativeBridge.HUNT_WRONG_SPOT ->
+                            onHuntBlocked(R.string.hunt_wrong_spot_title, R.string.hunt_wrong_spot_msg)
                         NativeBridge.HUNT_PARTY_FULL -> onHuntPartyFull()
                         NativeBridge.HUNT_NOT_ENOUGH_COINS -> onHuntNoCoins()
                         NativeBridge.HUNT_CANNOT_FISH ->
