@@ -144,6 +144,15 @@ pub enum SaveAddr {
     Ptr(u32, u32),
 }
 
+/// Onde fica o mapa atual do jogador (ver [`crate::wild::WildData::zone`]).
+#[derive(Debug, Clone, Copy)]
+pub struct MapLocation {
+    /// `SaveBlock1.location`: grupo e número do mapa, um byte cada.
+    pub block1: SaveAddr,
+    /// `gMapHeader`: cópia do cabeçalho do mapa carregado.
+    pub map_header: u32,
+}
+
 /// Para onde o Hunter deve dar o passo de aproximação no
 /// [`HuntMethod::SoftResetApproach`] — a direção em que o lendário está,
 /// relativa ao tile onde o jogo foi salvo.
@@ -334,6 +343,8 @@ pub struct GameProfile {
     pub egg_step_counter: Option<SaveAddr>,
     /// Flame Body/Magma Armor no time descontam 2 ciclos por vez (só no Emerald).
     pub hatch_abilities: bool,
+    /// Onde ler o mapa atual do jogador, pra caça por espécie.
+    pub location: Option<MapLocation>,
     /// Alvos de caça suportados neste jogo.
     pub targets: &'static [TargetDef],
 }
@@ -392,6 +403,11 @@ const EMERALD: GameProfile = GameProfile {
     }),
     egg_step_counter: Some(SaveAddr::Ptr(0x0300_5D8C, 0x314C)),
     hatch_abilities: true,
+    // pokeemerald: gMapHeader.
+    location: Some(MapLocation {
+        block1: SaveAddr::Ptr(0x0300_5D8C, 4),
+        map_header: 0x0203_7318,
+    }),
     targets: &[
         // Lendários estáticos (soft-reset na frente). Índices INTERNOS do Gen 3
         // (≠ dex nacional): a cauda de Hoenn é REORDENADA — não é um offset fixo.
@@ -622,6 +638,12 @@ const RS_ACTION_CURSOR: u32 = 0x0202_4E60;
 /// `gTasks` do R/S (é a base do cursor do inicial, 0x03004B28 - 8).
 const RS_TASKS: u32 = 0x0300_4B20;
 
+/// `gSaveBlock1.location` e `gMapHeader` do R/S.
+const RS_LOCATION: MapLocation = MapLocation {
+    block1: SaveAddr::Fixed(0x0202_5738),
+    map_header: 0x0202_E828,
+};
+
 /// Fósseis de Hoenn (R/S/E), revividos pelo cientista da Devon em Rustboro:
 /// salve em frente a ele depois de entregar o fóssil (o PID nasce quando ele te
 /// entrega o Pokémon), como os de Kanto. Índices internos conferidos na tabela
@@ -681,6 +703,7 @@ const RUBY: GameProfile = GameProfile {
     daycare: None,
     egg_step_counter: Some(SaveAddr::Fixed(0x0202_87EA)),
     hatch_abilities: false,
+    location: Some(RS_LOCATION),
     targets: &[
         TargetDef {
             name: "Groudon",
@@ -722,6 +745,7 @@ const SAPPHIRE: GameProfile = GameProfile {
     daycare: None,
     egg_step_counter: Some(SaveAddr::Fixed(0x0202_87EA)),
     hatch_abilities: false,
+    location: Some(RS_LOCATION),
     targets: &[
         TargetDef {
             name: "Kyogre",
@@ -966,6 +990,11 @@ const FIRERED: GameProfile = GameProfile {
     daycare: None,
     egg_step_counter: Some(SaveAddr::Ptr(0x0300_5008, 0x309A)),
     hatch_abilities: false,
+    // pokefirered: gMapHeader.
+    location: Some(MapLocation {
+        block1: SaveAddr::Ptr(0x0300_5008, 4),
+        map_header: 0x0203_6DFC,
+    }),
     targets: FIRERED_TARGETS,
 };
 

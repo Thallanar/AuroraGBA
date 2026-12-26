@@ -21,6 +21,7 @@ pub mod games;
 pub mod gfx;
 pub mod help;
 pub mod lang;
+pub mod wild;
 
 use games::{Approach, Daycare, GameProfile, HuntMethod, SaveAddr, TargetDef};
 
@@ -338,6 +339,11 @@ pub enum CheckResult {
     NotShiny,
     /// ✨ Shiny!
     Shiny,
+    /// Caça por espécie: o Pokémon escolhido apareceu (não é shiny).
+    Found,
+    /// Caça por espécie: só aparecem Pokémon de fora da lista do habitat
+    /// escolhido, então o alvo nunca viria (grama em vez de água, outra vara).
+    WrongSpot,
     /// Presente estático com o **time cheio**: o presente iria pro PC, onde a
     /// caça não o enxerga, e o A-mash seguiria até a tela de apelido. A caça
     /// deve parar e pedir pro jogador liberar um slot.
@@ -423,7 +429,15 @@ pub struct Hunter {
     fish_a_last: bool,
     /// Ovo: estado da tentativa em andamento.
     egg: EggRun,
+    /// Caça por espécie: para no Pokémon escolhido em vez de esperar um shiny.
+    goal: Option<wild::SpeciesGoal>,
+    /// Caça por espécie: encontros seguidos de fora da lista do habitat.
+    strangers: u32,
 }
+
+/// Encontros seguidos de fora da lista até a caça por espécie desistir. Mais que
+/// um: um lendário errante ou uma aparição em massa também não estão na lista.
+const MAX_STRANGERS: u32 = 5;
 
 /// Estado de uma tentativa da caça de ovo ([`HuntMethod::DaycareEgg`]).
 #[derive(Debug, Clone, Copy, Default)]
@@ -741,11 +755,57 @@ impl Hunter {
             fish_misses: 0,
             fish_a_last: false,
             egg: EggRun::default(),
+            goal: None,
+            strangers: 0,
         };
         // Sorteia a seed da 1ª tentativa já no boot (a 1ª caça não passa por
         // soft_reset antes do primeiro encontro).
         h.reroll_seed();
         h
+    }
+
+    /// Caça por espécie: use com o alvo de selvagem ou de pesca
+    /// ([`wild::Habitat::method`]). Para quando a espécie aparece; um shiny de
+    /// qualquer outra também para a caça, porque fugir dele seria perdê-lo.
+    pub fn for_species(goal: wild::SpeciesGoal) -> Self {
+        Self {
+            goal: Some(goal),
+            ..Self::new()
+        }
+    }
+
+    /// A espécie procurada, se esta é uma caça por espécie.
+    pub fn goal(&self) -> Option<&wild::SpeciesGoal> {
+        self.goal.as_ref()
+    }
+
+    /// A caça achou, e o que achou é shiny.
+    pub fn found_shiny(&self) -> bool {
+        self.found && self.last_shiny_value < 8
+    }
+
+    /// Chance (0 a 1) de a caça já ter dado certo com os encontros até aqui.
+    pub fn cumulative_chance(&self) -> f64 {
+        let each = match &self.goal {
+            Some(goal) => f64::from(goal.mon.chance) / 100.0,
+            None => 1.0 / 8192.0,
+        };
+        1.0 - (1.0 - each).powi(self.attempts.min(i32::MAX as u64) as i32)
+    }
+
+    /// Caça por espécie: decide pelo selvagem que acabou de ser conferido.
+    fn judge_species(&mut self) -> Option<CheckResult> {
+        let goal = self.goal.as_ref()?;
+        if self.last_species == goal.mon.species {
+            self.found = true;
+            return Some(CheckResult::Found);
+        }
+        if goal.residents.contains(&self.last_species) {
+            self.strangers = 0;
+        } else {
+            self.strangers += 1;
+        }
+        (self.strangers >= MAX_STRANGERS).then_some(CheckResult::WrongSpot)
     }
 
     /// Semente de entropia **real** do host: instante atual (nanos) misturado com
@@ -1053,7 +1113,11 @@ impl Hunter {
         attempt_timeout: u32,
     ) -> CheckResult {
         if self.found {
-            return CheckResult::Shiny;
+            return if self.found_shiny() {
+                CheckResult::Shiny
+            } else {
+                CheckResult::Found
+            };
         }
         if matches!(target.method, HuntMethod::WildSpin | HuntMethod::Fishing) {
             return self.wild_tick(gba, profile, target, batch);
@@ -1140,13 +1204,16 @@ impl Hunter {
                             gba.run_frame();
                             continue;
                         }
-                        // Numa caça de selvagem NUNCA filtramos por espécie: qualquer
-                        // shiny vale. Filtrar faria a gente fugir de um shiny "errado"
-                        // — um shiny perdido pra sempre. Então checa todo encontro.
+                        // Shiny de qualquer espécie vale, até na caça por espécie:
+                        // filtrar faria a gente fugir de um shiny "errado", perdido
+                        // pra sempre. Então checa todo encontro.
                         if self.check(gba, profile, target, base) == CheckResult::Shiny {
                             return CheckResult::Shiny;
                         }
-                        // Não-shiny: foge pra próxima tentativa.
+                        if let Some(stop) = self.judge_species() {
+                            return stop;
+                        }
+                        // Não serve: foge pra próxima tentativa.
                         self.enter_flee(gba);
                         continue;
                     }
@@ -1506,6 +1573,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let mut gba = Gba::new();
@@ -1557,6 +1625,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let prize = TargetDef {
@@ -1624,6 +1693,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let dratini = TargetDef {
@@ -1685,6 +1755,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let mudkip = TargetDef {
@@ -1836,6 +1907,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let mut h = Hunter::new();
@@ -1866,6 +1938,44 @@ mod tests {
             reinjected, 0x0000_0A6A,
             "re-seed do jogo deveria ser sobrescrito"
         );
+    }
+
+    #[test]
+    fn species_hunt_stops_at_the_target_or_in_the_wrong_spot() {
+        use wild::{Habitat, SpeciesGoal, WildMon};
+        let mon = |species| WildMon {
+            habitat: Habitat::Land,
+            species,
+            chance: 50,
+            min_level: 5,
+            max_level: 5,
+        };
+        let goal = SpeciesGoal::new(mon(10), &[mon(10), mon(11)]);
+        let mut h = Hunter::for_species(goal);
+        let see = |h: &mut Hunter, species| {
+            h.last_species = species;
+            h.judge_species()
+        };
+        // Vizinho da lista não para nada, e zera a conta dos estranhos.
+        for _ in 0..3 {
+            for _ in 0..MAX_STRANGERS - 1 {
+                assert_eq!(see(&mut h, 99), None);
+            }
+            assert_eq!(see(&mut h, 11), None);
+        }
+        for _ in 0..MAX_STRANGERS - 1 {
+            assert_eq!(see(&mut h, 99), None);
+        }
+        assert_eq!(see(&mut h, 99), Some(CheckResult::WrongSpot));
+        assert!(!h.found);
+
+        assert_eq!(see(&mut h, 10), Some(CheckResult::Found));
+        assert!(h.found && !h.found_shiny());
+        h.attempts = 2;
+        assert!((h.cumulative_chance() - 0.75).abs() < 1e-9);
+
+        // Caça de shiny: a espécie não decide nada.
+        assert_eq!(see(&mut Hunter::new(), 10), None);
     }
 
     #[test]
@@ -1936,6 +2046,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -1986,6 +2097,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -2074,6 +2186,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -2135,6 +2248,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let target = TargetDef {
@@ -2185,6 +2299,7 @@ mod tests {
             daycare: None,
             egg_step_counter: None,
             hatch_abilities: false,
+            location: None,
             targets: &[],
         };
         let target = TargetDef {

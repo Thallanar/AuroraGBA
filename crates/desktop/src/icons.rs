@@ -19,6 +19,8 @@ pub enum Icon {
     Close,
     Back,
     Egg,
+    Sound,
+    Muted,
 }
 
 /// Desenha `icon` centralizado em `rect` com a cor `color`.
@@ -165,6 +167,23 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             (17.3, 8.2),
             (15.0, 4.7),
         ]),
+        Icon::Sound | Icon::Muted => {
+            closed(&[
+                (3.0, 9.0),
+                (7.0, 9.0),
+                (12.0, 5.0),
+                (12.0, 19.0),
+                (7.0, 15.0),
+                (3.0, 15.0),
+            ]);
+            if icon == Icon::Sound {
+                arc(12.0, 12.0, 4.5, -45.0, 45.0);
+                arc(12.0, 12.0, 8.5, -45.0, 45.0);
+            } else {
+                line(&[(16.0, 9.0), (22.0, 15.0)]);
+                line(&[(22.0, 9.0), (16.0, 15.0)]);
+            }
+        }
         Icon::Back => line(&[(15.0, 6.0), (9.0, 12.0), (15.0, 18.0)]),
     }
 }
