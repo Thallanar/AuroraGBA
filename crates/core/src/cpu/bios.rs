@@ -65,8 +65,16 @@ pub fn dispatch(cpu: &mut Cpu, bus: &mut Bus, comment: u8) {
         0x01 => register_ram_reset(cpu, bus),
         0x02 => halt(cpu),
         0x03 => halt(cpu), // Stop/Sleep — tratamos como Halt
-        0x04 => intr_wait(cpu),
-        0x05 => intr_wait(cpu), // VBlankIntrWait — ver nota em intr_wait
+        0x04 => {
+            let (discard, flags) = (cpu.regs.get(0) != 0, cpu.regs.get(1) as u16);
+            intr_wait(cpu, bus, discard, flags);
+        }
+        0x05 => {
+            // VBlankIntrWait = IntrWait(1, VBLANK).
+            cpu.regs.set(0, 1);
+            cpu.regs.set(1, 1);
+            intr_wait(cpu, bus, true, crate::io::irq_bits::VBLANK);
+        }
         0x06 => div(cpu),
         0x07 => div_arm(cpu),
         0x08 => sqrt(cpu),
@@ -136,14 +144,38 @@ fn halt(cpu: &mut Cpu) {
     cpu.halted = true;
 }
 
-/// SWI 0x04/0x05 — IntrWait / VBlankIntrWait.
+/// Flags de IRQ da BIOS: o handler do jogo marca aqui (OR) as que atendeu.
+const BIOS_IF: u32 = 0x0300_7FF8;
+
+/// SWI 0x04/0x05 — IntrWait / VBlankIntrWait. Dorme até o handler do jogo
+/// marcar em [`BIOS_IF`] uma das IRQs de `flags`; qualquer OUTRA IRQ é atendida
+/// e a CPU volta a dormir. `discard` descarta marcas antigas (espera uma nova).
 ///
-/// HLE simplificado: tratamos como Halt — a CPU dorme até qualquer IRQ
-/// habilitada disparar, o handler do jogo roda (via trampolim) e o fluxo
-/// retorna. Para a esmagadora maioria dos jogos (que só deixam VBlank ligada
-/// durante a espera) isto é indistinguível do comportamento real.
-fn intr_wait(cpu: &mut Cpu) {
+/// Tratar como Halt (acordar em qualquer IRQ) quebrava o link do Ruby/Sapphire:
+/// as ~9 IRQs seriais por frame soltavam o laço principal várias vezes por
+/// frame e a fila de envio do jogo estourava ("Link error").
+///
+/// A espera reexecuta o próprio SWI: o PC volta pra ele, a CPU dorme, o handler
+/// roda e retorna aqui, onde a marca é conferida de novo.
+fn intr_wait(cpu: &mut Cpu, bus: &mut Bus, discard: bool, flags: u16) {
+    // Durante a execução o PC está 2 instruções à frente (pipeline).
+    let ahead = if cpu.cpsr.thumb() { 4 } else { 8 };
+    let swi_pc = cpu.regs.pc().wrapping_sub(ahead);
+    let resuming = cpu.intr_wait_pc.take() == Some(swi_pc);
+
+    let marked = bus.read_u16(BIOS_IF);
+    if marked & flags != 0 {
+        bus.write_u16(BIOS_IF, marked & !flags);
+        if resuming || !discard {
+            return;
+        }
+    }
+
+    bus.io.ime = true; // a BIOS liga o IME, senão o handler nunca rodaria
     cpu.halted = true;
+    cpu.intr_wait_pc = Some(swi_pc);
+    cpu.regs.set_pc(swi_pc);
+    cpu.branched = true;
 }
 
 // ───────────────────────── Aritmética ─────────────────────────
@@ -597,6 +629,7 @@ impl Cpu {
         // (IME) começa desligado; o jogo o liga quando quiser receber IRQs.
         self.cpsr = Cpsr(CpuMode::System as u32);
         self.halted = false;
+        self.intr_wait_pc = None;
     }
 }
 
