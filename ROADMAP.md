@@ -2,7 +2,7 @@
 
 > Emulador de Game Boy Advance multiplataforma (Windows, Linux, Android) com modo diferencial **Shiny Hunter** para automação de caça a Pokémon shiny.
 
-_Última atualização: 2026-12-19_
+_Última atualização: 2026-12-26_
 
 > O estado atual do projeto vive na seção **8. Status atual**; o trabalho não
 > segue ordem linear — pegue a fase/etapa que fizer sentido. Mantenha este
@@ -230,6 +230,20 @@ auroragba/
       que não lança (não registrada, longe da água) para a caça com aviso.
       Validado sem interface no save real do Emerald (Super Rod, 8 tentativas
       encadeadas); FR/LG e R/S pela assinatura na ROM, falta caça em jogo.
+- [~] **Caça por espécie** (0.83.1) — **desktop pronto**, falta a tela no
+      Android. Não busca shiny: para quando o Pokémon escolhido aparece. A aba
+      "Pokémon da zona" mostra só o que existe no mapa atual, separado por jeito
+      de encontrar (andando, surfando, cada vara), com chance e níveis. Tudo sai
+      da ROM (`crates/shiny/src/wild.rs`): encontros, nomes das espécies e das
+      zonas são achados pelo formato das tabelas; o mapa atual vem do
+      SaveBlock1 + `gMapHeader`. Reusa o `WildSpin` e a pesca. Um shiny de outra
+      espécie também para a caça, e 5 encontros seguidos de fora da lista param
+      com aviso (habitat errado). Leitura conferida nas cinco ROMs; caça rodada
+      sem interface no Ruby, Emerald (achou o alvo), Sapphire e FireRed
+      (encontros na proporção da tabela). Surfando e pescando ainda não rodaram
+      em jogo. Fora da lista: Feebas (tiles especiais), errantes, aparições em massa.
+- [X] **Botão de mudo na barra do desktop** (0.83.1) — o mesmo liga/desliga de
+      Configurações → Áudio, sempre visível.
 - [X] **Contador de passos pra chocar ovo** (0.82.1) — `EggCounter` no crate
       `shiny`, nos cinco jogos. Aparece só com ovo no time (o mais perto de
       chocar) e some durante a caça: rodapé no desktop; no Android, selo embaixo
@@ -537,7 +551,7 @@ Otimizações estruturais do interpretador, medidas em release headless.
   também fechados. FireRed/LeafGreen com perfis prontos (falta validar em jogo).
   Selvagem com fuga encadeada (Marco 2) robusta desde o #75 e disponível nos
   cinco jogos (R/S no #76). Pesca nos cinco jogos (0.78.1).
-  Ovo da creche no Emerald (0.80.1).
+  Ovo da creche no Emerald (0.80.1). Caça por espécie no desktop (0.83.1).
 - [~] Fase 7 — Android: ponte JNI + app Kotlin (render GL ES + controles touch +
   **áudio via AudioTrack**), build via cargo-ndk + Gradle, **validado no emulador
   rodando Pokémon Emerald**. Saves (`.sav` + estados, espelho SAF), biblioteca de

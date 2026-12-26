@@ -904,6 +904,11 @@ mod android_impl {
                 emu.hunting = false;
                 HUNT_CANNOT_WALK
             }
+            // Só na caça por espécie, que o Android ainda não oferece.
+            CheckResult::Found | CheckResult::WrongSpot => {
+                emu.hunting = false;
+                HUNT_CONTINUE
+            }
             CheckResult::NotReady | CheckResult::NotShiny => HUNT_CONTINUE,
         }
     }

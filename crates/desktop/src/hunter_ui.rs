@@ -10,7 +10,8 @@
 
 use std::time::{Duration, Instant};
 
-use auroragba_shiny::games::{HuntMethod, TargetDef, TargetKind};
+use auroragba_shiny::games::{GameProfile, HuntMethod, TargetDef, TargetKind};
+use auroragba_shiny::wild::{Habitat, SpeciesGoal, WildMon, Zone};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Stroke};
 
 use crate::i18n::{self, t, Lang};
@@ -25,6 +26,20 @@ pub const HUNT_SPEEDS: [u32; 5] = [1, 4, 16, 64, HUNT_MAX];
 
 /// Marcador da velocidade "Máxima" em [`HUNT_SPEEDS`].
 pub const HUNT_MAX: u32 = u32::MAX;
+
+/// Pokémon escolhido na caça por espécie, com o nome.
+#[derive(Clone)]
+pub(crate) struct SpeciesPick {
+    pub goal: SpeciesGoal,
+    pub name: String,
+}
+
+/// A zona atual do jogador, já com os nomes (refeita só quando ele muda de mapa).
+pub(crate) struct ZoneView {
+    zone: Zone,
+    name: Option<String>,
+    mons: Vec<(WildMon, String)>,
+}
 
 const WARN: Color32 = Color32::from_rgb(0xF0, 0xB0, 0x60);
 
@@ -149,17 +164,105 @@ fn prep_tip(target: &TargetDef, name: &str) -> String {
     }
 }
 
+/// Dica de preparo da caça por espécie.
+fn species_tip(habitat: Habitat) -> String {
+    let place = match habitat {
+        Habitat::Land => t(
+            "Fique parado na grama alta ou no chão da caverna.",
+            "Stand still in tall grass or on the cave floor.",
+            "Quédate quieto en la hierba alta o en el suelo de la cueva.",
+        )
+        .to_string(),
+        Habitat::Water => t(
+            "Fique parado na água, surfando.",
+            "Stay still on the water, surfing.",
+            "Quédate quieto en el agua, surfeando.",
+        )
+        .to_string(),
+        Habitat::Fishing(_) => format!(
+            "{} {} {}",
+            t(
+                "Fique de frente para a água com a",
+                "Stand facing the water with the",
+                "Ponte frente al agua con la",
+            ),
+            habitat.title(i18n::get()),
+            t(
+                "registrada no SELECT.",
+                "registered on SELECT.",
+                "registrada en SELECT.",
+            )
+        ),
+    };
+    format!(
+        "{place} {}",
+        t(
+            "A caça foge dos outros e para quando ele aparecer.",
+            "The hunt runs from the others and stops when it shows up.",
+            "La caza huye de los demás y se detiene cuando aparezca.",
+        )
+    )
+}
+
+fn level_range(mon: &WildMon) -> String {
+    let lv = t("nv.", "Lv.", "nv.");
+    if mon.min_level == mon.max_level {
+        format!("{lv} {}", mon.min_level)
+    } else {
+        format!("{lv} {}–{}", mon.min_level, mon.max_level)
+    }
+}
+
 impl AuroraApp {
+    /// Relê a zona do jogador e larga a escolha se ela não existe mais ali.
+    fn refresh_zone(&mut self, profile: &GameProfile) {
+        let Some(data) = self.wild_data else {
+            self.zone_view = None;
+            return;
+        };
+        let zone = data.zone(&mut self.gba, profile);
+        if zone != self.zone_view.as_ref().map(|v| v.zone) {
+            let rom = &self.gba.bus.cartridge.rom;
+            self.zone_view = zone.map(|zone| ZoneView {
+                zone,
+                name: data.zone_name(rom, zone),
+                mons: data
+                    .mons(rom, zone)
+                    .into_iter()
+                    .filter_map(|m| Some((m, data.species_name(rom, m.species)?)))
+                    .collect(),
+            });
+        }
+        let here = |pick: &SpeciesPick| {
+            self.zone_view
+                .as_ref()
+                .is_some_and(|v| v.mons.iter().any(|(m, _)| *m == pick.goal.mon))
+        };
+        if self.species_pick.as_ref().is_some_and(|p| !here(p)) {
+            self.species_pick = None;
+            self.selected_target = None;
+        }
+    }
+
+    /// Nome do que está sendo caçado.
+    fn hunt_name(&self, target: &TargetDef) -> String {
+        match &self.species_pick {
+            Some(pick) => pick.name.clone(),
+            None => target.display_name(i18n::get()).to_string(),
+        }
+    }
+
+    fn species_name(&self, species: u16) -> String {
+        self.wild_data
+            .and_then(|d| d.species_name(&self.gba.bus.cartridge.rom, species))
+            .unwrap_or_else(|| "Pokémon".into())
+    }
+
     fn hunt_elapsed(&self) -> Duration {
         match self.hunt_started {
             Some(start) => self.hunt_stopped.unwrap_or_else(Instant::now) - start,
             None => Duration::ZERO,
         }
-    }
-
-    /// Chance acumulada de já ter visto ao menos um shiny (1 em 8192 cada).
-    fn hunt_chance(&self) -> f64 {
-        1.0 - (1.0 - 1.0 / 8192.0_f64).powi(self.hunter.attempts.min(i32::MAX as u64) as i32)
     }
 
     /// Fecha o painel. Fora da caça, a escolha do alvo se perde: o painel
@@ -170,6 +273,7 @@ impl AuroraApp {
         }
         self.show_hunter = false;
         self.selected_target = None;
+        self.species_pick = None;
         self.hunt_warning = None;
         if self.hunter.found {
             self.reset_hunt();
@@ -207,14 +311,16 @@ impl AuroraApp {
             foot_rect.shrink2(vec2(16.0, 15.0)),
             egui::Layout::left_to_right(egui::Align::Center),
         );
-        let lang = i18n::get();
+        if !self.hunting && !self.hunter.found {
+            self.refresh_zone(profile);
+        }
 
         if self.hunting {
             let target = profile.targets[self.selected_target.unwrap_or(0)];
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(&mut body, |ui| {
-                    self.panel_hunting(ui, &target, target.display_name(lang))
+                    self.panel_hunting(ui, &target, &self.hunt_name(&target))
                 });
             let w = foot.available_width();
             if widgets::wide_button(
@@ -256,13 +362,14 @@ impl AuroraApp {
             {
                 self.reset_hunt();
                 self.selected_target = None;
+                self.species_pick = None;
             }
         } else if let Some(i) = self.selected_target {
             let target = profile.targets[i];
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(&mut body, |ui| {
-                    self.panel_ready(ui, profile.name, &target, target.display_name(lang))
+                    self.panel_ready(ui, profile.name, &target, &self.hunt_name(&target))
                 });
             foot.spacing_mut().item_spacing.x = 10.0;
             let help = help_button(&mut foot);
@@ -386,6 +493,19 @@ impl AuroraApp {
                 "Nada se ejecuta hasta que elijas un objetivo y hagas clic en Iniciar.",
             ),
         );
+        let mut tab = usize::from(self.hunt_by_species);
+        let tabs = [
+            "Shiny",
+            t("Pokémon da zona", "Local Pokémon", "Pokémon de la zona"),
+        ];
+        let w = ui.available_width();
+        if widgets::segmented(ui, &mut tab, &tabs, w) {
+            self.hunt_by_species = tab == 1;
+        }
+        if self.hunt_by_species {
+            self.pick_species(ui, targets);
+            return;
+        }
         let lang = i18n::get();
         let mut picked = None;
         egui::ScrollArea::vertical()
@@ -432,6 +552,85 @@ impl AuroraApp {
         }
     }
 
+    /// Lista do que aparece na zona atual, por jeito de encontrar.
+    fn pick_species(&mut self, ui: &mut egui::Ui, targets: &[TargetDef]) {
+        let Some(view) = self.zone_view.take() else {
+            note(
+                ui,
+                t(
+                    "Carregue seu save no jogo para ver os Pokémon da zona.",
+                    "Load your save in the game to see the local Pokémon.",
+                    "Carga tu partida en el juego para ver los Pokémon de la zona.",
+                ),
+            );
+            return;
+        };
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            widgets::section_label(ui, t("Você está em", "You are in", "Estás en"));
+            ui.label(
+                RichText::new(view.name.as_deref().unwrap_or("—"))
+                    .font(theme::bold(18.0))
+                    .color(theme::TEXT),
+            );
+        });
+        if view.mons.is_empty() {
+            note(
+                ui,
+                t(
+                    "Nenhum Pokémon selvagem aparece aqui. Vá para uma rota ou caverna e a lista se atualiza sozinha.",
+                    "No wild Pokémon show up here. Go to a route or cave and the list updates on its own.",
+                    "Aquí no aparece ningún Pokémon salvaje. Ve a una ruta o cueva y la lista se actualiza sola.",
+                ),
+            );
+        }
+        let ctx = ui.ctx().clone();
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for habitat in Habitat::ALL {
+                    let group: Vec<&(WildMon, String)> = view
+                        .mons
+                        .iter()
+                        .filter(|(m, _)| m.habitat == habitat)
+                        .collect();
+                    if group.is_empty() {
+                        continue;
+                    }
+                    ui.add_space(4.0);
+                    widgets::section_label(ui, habitat.title(i18n::get()));
+                    // Duas colunas; uma na janela mínima, senão o nível não cabe.
+                    let cols = if ui.available_width() < 300.0 { 1 } else { 2 };
+                    let w = (ui.available_width() - 6.0 * (cols as f32 - 1.0)) / cols as f32;
+                    for row in group.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for (mon, name) in row {
+                                let tex = self.target_sprite(&ctx, mon.species, false);
+                                if species_chip(ui, mon, name, tex.as_ref(), w).clicked() {
+                                    picked = Some((*mon, name.clone()));
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        if let Some((mon, name)) = picked {
+            let all: Vec<WildMon> = view.mons.iter().map(|(m, _)| *m).collect();
+            self.selected_target = targets
+                .iter()
+                .position(|t| t.method == mon.habitat.method());
+            self.species_pick = Some(SpeciesPick {
+                goal: SpeciesGoal::new(mon, &all),
+                name,
+            });
+            self.hunt_warning = None;
+        }
+        self.zone_view = Some(view);
+    }
+
     fn panel_ready(&mut self, ui: &mut egui::Ui, game: &str, target: &TargetDef, name: &str) {
         if self.panel_header(
             ui,
@@ -445,6 +644,16 @@ impl AuroraApp {
             return;
         }
         let mut change = false;
+        let pick = self.species_pick.clone();
+        let kind = match &pick {
+            Some(p) => format!(
+                "{} · {}% · {}",
+                p.goal.mon.habitat.title(i18n::get()),
+                p.goal.mon.chance,
+                level_range(&p.goal.mon)
+            ),
+            None => kind_single(target.kind()).to_string(),
+        };
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -456,7 +665,7 @@ impl AuroraApp {
                             .color(theme::TEXT),
                     );
                     ui.label(
-                        RichText::new(kind_single(target.kind()))
+                        RichText::new(kind)
                             .font(theme::regular(12.0))
                             .color(theme::MUTED),
                     );
@@ -468,7 +677,10 @@ impl AuroraApp {
                 });
             });
         });
-        self.sprite_pair(ui, target.species, 96.0);
+        match &pick {
+            Some(p) => self.sprite_single(ui, p.goal.mon.species, 96.0),
+            None => self.sprite_pair(ui, target.species, 96.0),
+        }
         self.speed_card(ui);
         if let Some(w) = &self.hunt_warning {
             egui::Frame::none()
@@ -493,10 +705,14 @@ impl AuroraApp {
                 "Get ready and start",
                 "Prepárate e inicia",
             ),
-            &prep_tip(target, name),
+            &match &pick {
+                Some(p) => species_tip(p.goal.mon.habitat),
+                None => prep_tip(target, name),
+            },
         );
         if change {
             self.selected_target = None;
+            self.species_pick = None;
             self.hunt_warning = None;
         }
     }
@@ -515,7 +731,11 @@ impl AuroraApp {
         } else {
             self.hunter.last_species
         };
-        self.sprite_pair(ui, species, 72.0);
+        let goal = self.hunter.goal().map(|g| g.mon);
+        match goal {
+            Some(mon) => self.sprite_single(ui, mon.species, 72.0),
+            None => self.sprite_pair(ui, species, 72.0),
+        }
 
         let secs = self.hunt_elapsed().as_secs_f64();
         let rate = if secs > 0.5 {
@@ -526,7 +746,11 @@ impl AuroraApp {
         ui.columns(2, |cols| {
             stat_card(
                 &mut cols[0],
-                t("Tentativas", "Attempts", "Intentos"),
+                if goal.is_some() {
+                    t("Encontros", "Encounters", "Encuentros")
+                } else {
+                    t("Tentativas", "Attempts", "Intentos")
+                },
                 &fmt_int(self.hunter.attempts),
                 None,
                 26.0,
@@ -538,21 +762,38 @@ impl AuroraApp {
                 Some(&format!(
                     "{} {}",
                     fmt_dec(rate, 1),
-                    t("tentativa/s", "attempts/s", "intentos/s")
+                    if goal.is_some() {
+                        t("encontro/s", "encounters/s", "encuentros/s")
+                    } else {
+                        t("tentativa/s", "attempts/s", "intentos/s")
+                    }
                 )),
                 18.0,
             );
         });
 
-        let chance = self.hunt_chance();
+        let chance = self.hunter.cumulative_chance();
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(t(
-                        "Chance acumulada (1 em 8192)",
-                        "Cumulative chance (1 in 8192)",
-                        "Probabilidad acumulada (1 en 8192)",
-                    ))
+                    RichText::new(match goal {
+                        Some(mon) => format!(
+                            "{} ({}% {})",
+                            t(
+                                "Chance acumulada",
+                                "Cumulative chance",
+                                "Probabilidad acumulada"
+                            ),
+                            mon.chance,
+                            t("cada", "each", "cada uno")
+                        ),
+                        None => t(
+                            "Chance acumulada (1 em 8192)",
+                            "Cumulative chance (1 in 8192)",
+                            "Probabilidad acumulada (1 en 8192)",
+                        )
+                        .to_string(),
+                    })
                     .font(theme::regular(12.0))
                     .color(theme::MUTED),
                 );
@@ -569,7 +810,22 @@ impl AuroraApp {
             let mut fill = bar;
             fill.set_width((bar.width() * chance as f32).max(8.0));
             ui.painter().rect_filled(fill, 4.0, theme::ACCENT);
-            if self.hunter.best_shiny_value != 0xFFFF {
+            if goal.is_some() && self.hunter.last_species != 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        t(
+                            "Último que apareceu:",
+                            "Last one seen:",
+                            "Último que apareció:"
+                        ),
+                        self.species_name(self.hunter.last_species)
+                    ))
+                    .font(theme::regular(12.0))
+                    .color(theme::MUTED),
+                );
+            }
+            if goal.is_none() && self.hunter.best_shiny_value != 0xFFFF {
                 ui.label(
                     RichText::new(format!(
                         "{} {} {} {} ({})",
@@ -714,7 +970,16 @@ impl AuroraApp {
 
     fn panel_found(&mut self, ui: &mut egui::Ui, target: &TargetDef) {
         let lang = i18n::get();
-        let title = if target.kind() == TargetKind::Wild && target.species == 0 {
+        let by_species = self.hunter.goal().is_some();
+        let shiny = self.hunter.found_shiny();
+        let title = if by_species {
+            let name = self.species_name(self.hunter.last_species);
+            if shiny {
+                format!("{name} shiny")
+            } else {
+                name
+            }
+        } else if target.kind() == TargetKind::Wild && target.species == 0 {
             t("Shiny selvagem", "Wild shiny", "Shiny salvaje").to_string()
         } else {
             format!("{} shiny", target.display_name(lang))
@@ -736,7 +1001,7 @@ impl AuroraApp {
             self.hunter.last_species
         };
         let ctx = ui.ctx().clone();
-        let tex = self.target_sprite(&ctx, species, true);
+        let tex = self.target_sprite(&ctx, species, shiny);
         egui::Frame::none()
             .fill(theme::ACCENT_SOFT)
             .stroke(Stroke::new(1.5_f32, theme::ACCENT))
@@ -760,7 +1025,11 @@ impl AuroraApp {
         ui.columns(3, |cols| {
             stat_card(
                 &mut cols[0],
-                t("Tentativas", "Attempts", "Intentos"),
+                if by_species {
+                    t("Encontros", "Encounters", "Encuentros")
+                } else {
+                    t("Tentativas", "Attempts", "Intentos")
+                },
                 &fmt_int(self.hunter.attempts),
                 None,
                 18.0,
@@ -775,7 +1044,7 @@ impl AuroraApp {
             stat_card(
                 &mut cols[2],
                 t("Chance", "Chance", "Prob."),
-                &format!("{}%", fmt_dec(self.hunt_chance() * 100.0, 1)),
+                &format!("{}%", fmt_dec(self.hunter.cumulative_chance() * 100.0, 1)),
                 None,
                 18.0,
             );
@@ -830,6 +1099,15 @@ impl AuroraApp {
         });
     }
 
+    /// Um sprite só (caça por espécie: a cor não importa).
+    fn sprite_single(&mut self, ui: &mut egui::Ui, species: u16, side: f32) {
+        let ctx = ui.ctx().clone();
+        let tex = self.target_sprite(&ctx, species, false);
+        widgets::card(ui, |ui| {
+            ui.vertical_centered(|ui| sprite_box(ui, tex.as_ref(), side));
+        });
+    }
+
     /// Aviso de shiny encontrado no topo da área do jogo (não pausa nada).
     pub(crate) fn shiny_banner(&mut self, ui: &mut egui::Ui, area: Rect) {
         if !self.hunter.found || self.hunting || !self.shiny_banner {
@@ -839,15 +1117,27 @@ impl AuroraApp {
             return;
         };
         let target = profile.targets[self.selected_target.unwrap_or(0)];
-        let name = if target.kind() == TargetKind::Wild && target.species == 0 {
-            "Pokémon"
+        let by_species = self.hunter.goal().is_some();
+        let name = if by_species {
+            self.species_name(self.hunter.last_species)
+        } else if target.kind() == TargetKind::Wild && target.species == 0 {
+            "Pokémon".to_string()
         } else {
-            target.display_name(i18n::get())
+            target.display_name(i18n::get()).to_string()
         };
         let w = 640.0_f32.min(area.width() - 24.0);
         let title = format!(
-            "{name} shiny {} {}",
-            t("na tentativa", "on attempt", "en el intento"),
+            "{name}{} {} {}",
+            if self.hunter.found_shiny() {
+                " shiny"
+            } else {
+                ""
+            },
+            if by_species {
+                t("no encontro", "on encounter", "en el encuentro")
+            } else {
+                t("na tentativa", "on attempt", "en el intento")
+            },
             fmt_int(self.hunter.attempts)
         );
         let sub = if target.kind() == TargetKind::Egg {
@@ -1084,6 +1374,60 @@ fn target_chip(ui: &mut egui::Ui, name: &str, w: f32) -> egui::Response {
         pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
         galley,
         theme::TEXT,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Texto de apoio solto no painel.
+fn note(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .font(theme::regular(13.0))
+            .color(theme::MUTED),
+    );
+}
+
+/// Pokémon da zona: sprite, nome, chance e nível.
+fn species_chip(
+    ui: &mut egui::Ui,
+    mon: &WildMon,
+    name: &str,
+    tex: Option<&egui::TextureHandle>,
+    w: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 56.0), Sense::click());
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let hot = resp.hovered();
+    p.rect_filled(
+        rect,
+        10.0,
+        if hot { theme::SURFACE2 } else { theme::SURFACE },
+    );
+    if hot {
+        p.rect_stroke(rect.shrink(0.75), 10.0, Stroke::new(1.5_f32, theme::ACCENT));
+    }
+    if let Some(tex) = tex {
+        p.image(
+            tex.id(),
+            Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(48.0, 48.0)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+    let x = rect.left() + 56.0;
+    p.text(
+        pos2(x, rect.top() + 11.0),
+        Align2::LEFT_TOP,
+        name,
+        theme::semibold(13.0),
+        theme::TEXT,
+    );
+    p.text(
+        pos2(x, rect.top() + 30.0),
+        Align2::LEFT_TOP,
+        format!("{}% · {}", mon.chance, level_range(mon)),
+        theme::regular(12.0),
+        theme::MUTED,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

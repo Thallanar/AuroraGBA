@@ -775,6 +775,21 @@ impl AuroraApp {
             .clone()
     }
 
+    /// Sem som: desligado, ou com o volume no zero.
+    pub(crate) fn muted(&self) -> bool {
+        !self.sound_on || self.volume == 0
+    }
+
+    /// Botão de som da barra: o mesmo liga/desliga de Configurações → Áudio.
+    pub(crate) fn toggle_sound(&mut self) {
+        self.sound_on = self.muted();
+        if self.sound_on && self.volume == 0 {
+            // Ligar com o volume no zero continuaria mudo.
+            self.volume = 100;
+        }
+        self.apply_audio_gain();
+    }
+
     /// Volume efetivo no áudio (0 com o som desligado).
     pub(crate) fn apply_audio_gain(&mut self) {
         let gain = if self.sound_on {

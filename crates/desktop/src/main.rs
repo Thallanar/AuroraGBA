@@ -16,6 +16,7 @@ use auroragba_core::joypad::Button as GbaButton;
 use auroragba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 use auroragba_shiny::games::GameProfile;
 use auroragba_shiny::gfx::RomGfx;
+use auroragba_shiny::wild::WildData;
 use auroragba_shiny::{CheckResult, Hunter};
 use eframe::egui;
 
@@ -456,6 +457,13 @@ struct AuroraApp {
     profile: Option<&'static GameProfile>,
     /// Índice do alvo selecionado dentro de `profile.targets`.
     selected_target: Option<usize>,
+    /// Tabelas de encontros da ROM e a zona atual, pra caça por espécie.
+    wild_data: Option<WildData>,
+    zone_view: Option<hunter_ui::ZoneView>,
+    /// Aba "Pokémon da zona" aberta (senão, a de shiny).
+    hunt_by_species: bool,
+    /// Pokémon escolhido na caça por espécie (`None` = caça de shiny).
+    species_pick: Option<hunter_ui::SpeciesPick>,
     /// Caça em andamento?
     hunting: bool,
     /// Estado do Shiny Hunter.
@@ -587,6 +595,7 @@ enum ToolAction {
     TogglePause,
     Reset,
     ToggleFast,
+    ToggleSound,
     Screenshot,
     Link,
     Hunter,
@@ -789,6 +798,10 @@ impl AuroraApp {
             frame_count: 0,
             profile: None,
             selected_target: None,
+            wild_data: None,
+            zone_view: None,
+            hunt_by_species: false,
+            species_pick: None,
             hunting: false,
             hunter: Hunter::new(),
             egg_counter: Default::default(),
@@ -937,6 +950,11 @@ impl AuroraApp {
                 self.egg_counter = Default::default();
                 self.egg_steps = None;
                 self.selected_target = None;
+                self.species_pick = None;
+                self.zone_view = None;
+                self.wild_data = self
+                    .profile
+                    .and_then(|_| WildData::locate(&self.gba.bus.cartridge.rom));
                 self.hunt_warning = None;
                 self.hunt_stopped = None;
                 self.shiny_banner = false;
@@ -1186,7 +1204,10 @@ impl AuroraApp {
     /// a batalha, e as seguintes resetam sozinhas.
     fn start_hunt(&mut self) {
         if self.profile.is_some() && self.selected_target.is_some() {
-            self.hunter = Hunter::new();
+            self.hunter = match &self.species_pick {
+                Some(pick) => Hunter::for_species(pick.goal.clone()),
+                None => Hunter::new(),
+            };
             self.hunt_warning = None;
             self.hunt_stopped = None;
             self.shiny_banner = false;
@@ -1375,6 +1396,8 @@ impl AuroraApp {
             if matches!(
                 result,
                 CheckResult::Shiny
+                    | CheckResult::Found
+                    | CheckResult::WrongSpot
                     | CheckResult::PartyFull
                     | CheckResult::CannotFish
                     | CheckResult::EggWaiting
@@ -1439,7 +1462,12 @@ impl AuroraApp {
             self.set_status(msg);
             self.hunt_warning = Some(msg.into());
         }
-        let egg_warning = match result {
+        let warning = match result {
+            CheckResult::WrongSpot => Some(t(
+                "Só estão aparecendo Pokémon de outro lugar da zona. Confira se você está na grama, na água ou com a vara certa e comece a caça de novo.",
+                "Only Pokémon from another spot of this area are showing up. Check that you're in the grass, on the water or using the right rod and start the hunt again.",
+                "Solo aparecen Pokémon de otro lugar de la zona. Comprueba que estás en la hierba, en el agua o con la caña correcta y empieza la caza de nuevo.",
+            )),
             CheckResult::EggWaiting => Some(t(
                 "Já há um ovo na creche, e reiniciar não muda se ele é shiny. Pegue ou recuse esse ovo, salve sem outro esperando e comece a caça de novo.",
                 "There's already an egg at the Day Care, and resetting won't change whether it's shiny. Take it or turn it down, save with no egg waiting and start the hunt again.",
@@ -1457,14 +1485,14 @@ impl AuroraApp {
             )),
             _ => None,
         };
-        if let Some(msg) = egg_warning {
+        if let Some(msg) = warning {
             self.hunting = false;
             self.running = true;
             self.hunt_stopped = Some(Instant::now());
             self.set_status(msg);
             self.hunt_warning = Some(msg.into());
         }
-        if result == CheckResult::Shiny {
+        if matches!(result, CheckResult::Shiny | CheckResult::Found) {
             // Achou! Devolve o controle no momento pós-seleção: o jogo entra na
             // batalha sozinho e o inicial shiny aparece (com os sparkles). O
             // jogador assiste/joga a partir daí (pode apertar Z=A pra avançar).
@@ -1474,7 +1502,7 @@ impl AuroraApp {
             self.show_hunter = true;
             self.shiny_banner = true;
             log::info!(
-                "✨ Shiny encontrado em {} tentativas! Controle devolvido pra você ver a batalha.",
+                "✨ Encontrado em {} tentativas! Controle devolvido pra você ver a batalha.",
                 self.hunter.attempts
             );
         }
@@ -1543,7 +1571,13 @@ impl AuroraApp {
         };
         let target = profile.targets[index];
         let lang = i18n::get();
-        let help = auroragba_shiny::help::help_for(profile, &target, lang);
+        let name = self.species_pick.as_ref().map(|p| p.name.clone());
+        let help = if name.is_some() {
+            auroragba_shiny::help::species_help(lang)
+        } else {
+            auroragba_shiny::help::help_for(profile, &target, lang)
+        };
+        let name = name.unwrap_or_else(|| target.display_name(lang).to_string());
 
         // Player do vídeo deste modo: cria ao abrir; troca se o alvo mudou de modo.
         match (help.video, &self.help_player) {
@@ -1566,7 +1600,7 @@ impl AuroraApp {
         .show(ctx, |ui| {
             ui.set_width(560.0);
             ui.label(
-                egui::RichText::new(target.display_name(lang))
+                egui::RichText::new(name)
                     .font(theme::bold(16.0))
                     .color(theme::TEXT),
             );
@@ -1698,6 +1732,12 @@ impl AuroraApp {
                     let cfg_label = t("Configurações", "Settings", "Ajustes");
                     let open_label = t("Abrir arquivo…", "Open file…", "Abrir archivo…");
                     let back_label = t("Voltar ao jogo", "Back to game", "Volver al juego");
+                    let muted = self.muted();
+                    let (sound_icon, sound_label) = if muted {
+                        (Icon::Muted, t("Ligar o som", "Unmute", "Activar el sonido"))
+                    } else {
+                        (Icon::Sound, t("Silenciar", "Mute", "Silenciar"))
+                    };
 
                     let labels: Vec<&str> = match self.view {
                         View::Game => {
@@ -1709,7 +1749,6 @@ impl AuroraApp {
                                 states_label,
                                 shot_label,
                                 link_label,
-                                cfg_label,
                             ];
                             if self.profile.is_some() {
                                 v.push(hunter_label);
@@ -1722,7 +1761,10 @@ impl AuroraApp {
                         .iter()
                         .map(|l| widgets::tool_button_width(ui, l) + 4.0)
                         .sum::<f32>()
-                        + 3.0 * 13.0;
+                        + 3.0 * 13.0
+                        // Som e, no jogo, a engrenagem: sempre só o ícone, pros
+                        // outros nomes caberem na janela padrão.
+                        + if self.view == View::Game { 88.0 } else { 44.0 };
                     // O título precisa de espaço pro nome do jogo (até ~220 px).
                     let title_w = ui
                         .painter()
@@ -1732,6 +1774,11 @@ impl AuroraApp {
                         .clamp(100.0, 220.0);
                     let compact = needed > ui.available_width() - title_w - 16.0;
 
+                    if widgets::tool_button(ui, sound_icon, sound_label, muted, true, true)
+                        .clicked()
+                    {
+                        action = Some(ToolAction::ToggleSound);
+                    }
                     match self.view {
                         View::Game => {
                             if widgets::tool_button(
@@ -1740,7 +1787,7 @@ impl AuroraApp {
                                 cfg_label,
                                 self.settings_open,
                                 true,
-                                compact,
+                                true,
                             )
                             .clicked()
                             {
@@ -1944,6 +1991,7 @@ impl AuroraApp {
                 self.ff_toggle = !self.ff_toggle;
                 self.pacer.reset();
             }
+            Some(ToolAction::ToggleSound) => self.toggle_sound(),
             Some(ToolAction::Screenshot) => self.screenshot(),
             Some(ToolAction::Link) => self.show_link = !self.show_link,
             Some(ToolAction::Hunter) => {

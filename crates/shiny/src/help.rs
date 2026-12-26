@@ -356,6 +356,48 @@ pub fn help_for(profile: &GameProfile, target: &TargetDef, lang: Lang) -> Help {
     Help { title, body, video }
 }
 
+/// Ajuda da caça por espécie (para no Pokémon escolhido, shiny ou não).
+pub fn species_help(lang: Lang) -> Help {
+    Help {
+        title: lang.pick(["Pokémon da zona", "Local Pokémon", "Pokémon de la zona"]),
+        body: lang
+            .pick([
+                "1. Vá até a zona onde o Pokémon aparece. A lista mostra só os que existem onde \
+                 você está, com a chance de cada um.\n\
+                 2. Escolha o Pokémon na parte certa da lista: andando (grama ou caverna), \
+                 surfando ou com a vara que você tem registrada no SELECT.\n\
+                 3. Fique parado nesse lugar e clique em ▶ Iniciar caça.\n\n\
+                 O Hunter provoca encontros, foge dos outros Pokémon e para quando o escolhido \
+                 aparece, com a batalha aberta para você capturar. Se um shiny de outra espécie \
+                 aparecer antes, ele também para, para você não perdê-lo.\n\n\
+                 Aqui não há reinício: não precisa salvar antes. Deixe o primeiro do time \
+                 saudável e evite usar Repel.",
+                "1. Go to the area where the Pokémon lives. The list only shows the ones found \
+                 where you are, with each one's chance.\n\
+                 2. Pick the Pokémon from the right part of the list: walking (grass or cave), \
+                 surfing, or with the rod you have registered on SELECT.\n\
+                 3. Stand still in that spot and start the hunt.\n\n\
+                 The Hunter triggers encounters, runs from the other Pokémon and stops when the \
+                 chosen one shows up, with the battle open for you to catch it. If a shiny of \
+                 another species shows up first, it stops too, so you don't lose it.\n\n\
+                 There's no reset here: no need to save first. Keep your lead Pokémon healthy \
+                 and avoid using Repel.",
+                "1. Ve a la zona donde aparece el Pokémon. La lista solo muestra los que existen \
+                 donde estás, con la probabilidad de cada uno.\n\
+                 2. Elige el Pokémon en la parte correcta de la lista: caminando (hierba o \
+                 cueva), surfeando o con la caña que tengas registrada en SELECT.\n\
+                 3. Quédate quieto en ese lugar e inicia la caza.\n\n\
+                 El Hunter provoca encuentros, huye de los demás Pokémon y se detiene cuando \
+                 aparece el elegido, con el combate abierto para que lo captures. Si antes \
+                 aparece un shiny de otra especie, también se detiene, para que no lo pierdas.\n\n\
+                 Aquí no hay reinicio: no hace falta guardar antes. Deja al primero del equipo \
+                 sano y evita usar Repelente.",
+            ])
+            .to_string(),
+        video: None,
+    }
+}
+
 /// Onde achar cada presente (dica extra, quando conhecida).
 fn gift_tip(name: &str, lang: Lang) -> &'static str {
     const JOHTO: [&str; 3] = [
