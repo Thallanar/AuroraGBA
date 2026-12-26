@@ -59,6 +59,39 @@ impl Habitat {
         })
     }
 
+    /// Como se preparar pra caçar neste habitat.
+    pub fn tip(self, lang: crate::lang::Lang) -> String {
+        let place = match self {
+            Habitat::Land => lang
+                .pick([
+                    "Fique parado na grama alta ou no chão da caverna.",
+                    "Stand still in tall grass or on the cave floor.",
+                    "Quédate quieto en la hierba alta o en el suelo de la cueva.",
+                ])
+                .to_string(),
+            Habitat::Water => lang
+                .pick([
+                    "Fique parado na água, surfando.",
+                    "Stay still on the water, surfing.",
+                    "Quédate quieto en el agua, surfeando.",
+                ])
+                .to_string(),
+            Habitat::Fishing(_) => lang
+                .pick([
+                    "Fique de frente para a água com a {rod} registrada no SELECT.",
+                    "Stand facing the water with the {rod} registered on SELECT.",
+                    "Ponte frente al agua con la {rod} registrada en SELECT.",
+                ])
+                .replace("{rod}", self.title(lang)),
+        };
+        let rest = lang.pick([
+            "A caça foge dos outros e para quando ele aparecer.",
+            "The hunt runs from the others and stops when it shows up.",
+            "La caza huye de los demás y se detiene cuando aparezca.",
+        ]);
+        format!("{place} {rest}")
+    }
+
     /// Posição do ponteiro na entrada, 1ª vaga e a chance (%) de cada vaga.
     fn slots(self) -> (usize, usize, &'static [u8]) {
         match self {

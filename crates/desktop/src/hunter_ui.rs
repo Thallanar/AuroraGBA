@@ -164,46 +164,6 @@ fn prep_tip(target: &TargetDef, name: &str) -> String {
     }
 }
 
-/// Dica de preparo da caça por espécie.
-fn species_tip(habitat: Habitat) -> String {
-    let place = match habitat {
-        Habitat::Land => t(
-            "Fique parado na grama alta ou no chão da caverna.",
-            "Stand still in tall grass or on the cave floor.",
-            "Quédate quieto en la hierba alta o en el suelo de la cueva.",
-        )
-        .to_string(),
-        Habitat::Water => t(
-            "Fique parado na água, surfando.",
-            "Stay still on the water, surfing.",
-            "Quédate quieto en el agua, surfeando.",
-        )
-        .to_string(),
-        Habitat::Fishing(_) => format!(
-            "{} {} {}",
-            t(
-                "Fique de frente para a água com a",
-                "Stand facing the water with the",
-                "Ponte frente al agua con la",
-            ),
-            habitat.title(i18n::get()),
-            t(
-                "registrada no SELECT.",
-                "registered on SELECT.",
-                "registrada en SELECT.",
-            )
-        ),
-    };
-    format!(
-        "{place} {}",
-        t(
-            "A caça foge dos outros e para quando ele aparecer.",
-            "The hunt runs from the others and stops when it shows up.",
-            "La caza huye de los demás y se detiene cuando aparezca.",
-        )
-    )
-}
-
 fn level_range(mon: &WildMon) -> String {
     let lv = t("nv.", "Lv.", "nv.");
     if mon.min_level == mon.max_level {
@@ -706,7 +666,7 @@ impl AuroraApp {
                 "Prepárate e inicia",
             ),
             &match &pick {
-                Some(p) => species_tip(p.goal.mon.habitat),
+                Some(p) => p.goal.mon.habitat.tip(i18n::get()),
                 None => prep_tip(target, name),
             },
         );
